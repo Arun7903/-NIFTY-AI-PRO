@@ -40,7 +40,6 @@ class MainActivity : Activity() {
     private lateinit var signalMessage: TextView
     private lateinit var signalStatus: TextView
     private lateinit var refreshButton: TextView
-    private lateinit var categoryRow: LinearLayout
     private lateinit var timeframeRow: LinearLayout
 
     private val categoryBoxes =
@@ -49,7 +48,6 @@ class MainActivity : Activity() {
     private var category = "INDEX"
     private var market = "NIFTY 50"
     private var timeframe = "5 MIN"
-
     private var signalLoading = false
 
     private val markets = mapOf(
@@ -63,6 +61,9 @@ class MainActivity : Activity() {
         )
     )
 
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         showDashboard()
@@ -75,7 +76,7 @@ class MainActivity : Activity() {
     ): GradientDrawable {
         return GradientDrawable().apply {
             setColor(color)
-            cornerRadius = radius
+            cornerRadius = dp(radius.toInt()).toFloat()
         }
     }
 
@@ -100,14 +101,14 @@ class MainActivity : Activity() {
     ) {
         parent.addView(
             View(this),
-            LinearLayout.LayoutParams(1, height)
+            LinearLayout.LayoutParams(1, dp(height))
         )
     }
 
     private fun addHeading(value: String) {
         mainLayout.addView(
             text(value, 17f, white, true).apply {
-                setPadding(4, 12, 4, 8)
+                setPadding(dp(4), dp(12), dp(4), dp(8))
             }
         )
     }
@@ -115,7 +116,7 @@ class MainActivity : Activity() {
     private fun makeCard(): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(14, 14, 14, 14)
+            setPadding(dp(14), dp(14), dp(14), dp(14))
             background = rounded(card)
         }
     }
@@ -128,7 +129,7 @@ class MainActivity : Activity() {
 
         mainLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(16, 20, 16, 20)
+            setPadding(dp(16), dp(20), dp(16), dp(20))
             setBackgroundColor(bg)
         }
 
@@ -146,11 +147,10 @@ class MainActivity : Activity() {
             )
         )
 
-        addSpace(mainLayout, 12)
+        addSpace(mainLayout)
 
         statusText = text(
-            "● CHECKING BACKEND...",
-            12f, green, true
+            "● CHECKING BACKEND...", 12f, green, true
         )
         mainLayout.addView(statusText)
 
@@ -158,9 +158,14 @@ class MainActivity : Activity() {
 
         addHeading("SELECT MARKET CATEGORY")
 
-        categoryRow = LinearLayout(this).apply {
+        val categoryScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+        }
+
+        val categoryRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_VERTICAL
         }
 
         val categories = listOf(
@@ -174,7 +179,7 @@ class MainActivity : Activity() {
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(2, 14, 2, 14)
+                setPadding(dp(6), dp(12), dp(6), dp(12))
                 isClickable = true
                 isFocusable = true
             }
@@ -182,22 +187,17 @@ class MainActivity : Activity() {
             val icon = text(item.first, 29f, white, true)
             icon.gravity = Gravity.CENTER
 
-            val label = text(
-                item.second,
-                if (item.second == "COMMODITY") 9.5f else 11f,
-                green,
-                true
-            )
-
+            val label = text(item.second, 11f, green, true)
             label.gravity = Gravity.CENTER
             label.includeFontPadding = false
             label.isSingleLine = true
+            label.setPadding(dp(2), 0, dp(2), 0)
 
             box.addView(
                 icon,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
-                    42
+                    dp(42)
                 )
             )
 
@@ -207,7 +207,7 @@ class MainActivity : Activity() {
                 label,
                 LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
-                    24
+                    dp(25)
                 )
             )
 
@@ -218,22 +218,26 @@ class MainActivity : Activity() {
             }
 
             val params = LinearLayout.LayoutParams(
-                0, 104, 1f
+                dp(112),
+                dp(112)
             )
 
-            params.setMargins(4, 0, 4, 0)
+            params.setMargins(dp(4), dp(2), dp(4), dp(2))
             categoryRow.addView(box, params)
         }
 
-        mainLayout.addView(categoryRow)
+        categoryScroll.addView(categoryRow)
+        mainLayout.addView(categoryScroll)
+
         updateCategoryAppearance()
 
-        // MARKET SELECTION
+        // MARKET SECTION
 
         addHeading("CHOOSE MARKET")
 
-        val marketScroll = HorizontalScrollView(this)
-        marketScroll.isHorizontalScrollBarEnabled = false
+        val marketScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
 
         marketOptions = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -243,43 +247,35 @@ class MainActivity : Activity() {
         mainLayout.addView(marketScroll)
 
         selectedMarketText = text(
-            "SELECTED MARKET: $market",
-            14f, green, true
+            "SELECTED MARKET: $market", 14f, green, true
         )
         mainLayout.addView(selectedMarketText)
 
-        // SIGNAL DASHBOARD
+        // SIGNAL SECTION
 
         addHeading("AI TRADING SIGNAL")
 
         val signalCard = makeCard()
 
         signalStatus = text(
-            "● WAITING FOR SIGNAL",
-            12f, yellow, true
+            "● WAITING FOR SIGNAL", 12f, yellow, true
         )
         signalCard.addView(signalStatus)
 
         addSpace(signalCard, 10)
 
-        signalText = text(
-            "NO SIGNAL",
-            25f, white, true
-        )
+        signalText = text("NO SIGNAL", 25f, white, true)
         signalText.gravity = Gravity.CENTER
         signalCard.addView(signalText)
 
         addSpace(signalCard, 8)
 
         strengthText = text(
-            "Signal Strength: --",
-            14f, muted, true
+            "Signal Strength: --", 14f, muted, true
         )
         signalCard.addView(strengthText)
 
         addSpace(signalCard, 8)
-
-        // BUY / SELL / HOLD DISPLAY
 
         val signalRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -299,13 +295,12 @@ class MainActivity : Activity() {
                 setTypeface(null, Typeface.BOLD)
                 gravity = Gravity.CENTER
                 background = rounded(item.third, 12f)
-                setPadding(5, 12, 5, 12)
             }
 
             val params = LinearLayout.LayoutParams(
-                0, 44, 1f
+                0, dp(44), 1f
             )
-            params.setMargins(4, 0, 4, 0)
+            params.setMargins(dp(4), 0, dp(4), 0)
             signalRow.addView(tile, params)
         }
 
@@ -331,7 +326,7 @@ class MainActivity : Activity() {
             refreshButton,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                46
+                dp(46)
             )
         )
 
@@ -372,15 +367,15 @@ class MainActivity : Activity() {
                 timeframe = tf
                 updateOverview()
                 updateTimeframeAppearance()
+                resetSignal()
                 fetchSignal()
             }
 
-            val p = LinearLayout.LayoutParams(
-                0, 48, 1f
+            val params = LinearLayout.LayoutParams(
+                0, dp(48), 1f
             )
-            p.setMargins(4, 0, 4, 0)
-
-            timeframeRow.addView(b, p)
+            params.setMargins(dp(4), 0, dp(4), 0)
+            timeframeRow.addView(b, params)
         }
 
         mainLayout.addView(timeframeRow)
@@ -435,11 +430,10 @@ class MainActivity : Activity() {
 
             val item = text(name, 9f, white, true)
             item.gravity = Gravity.CENTER
-            item.setPadding(3, 14, 3, 14)
 
             nav.addView(
                 item,
-                LinearLayout.LayoutParams(0, 48, 1f)
+                LinearLayout.LayoutParams(0, dp(48), 1f)
             )
 
             item.setOnClickListener {
@@ -501,7 +495,7 @@ class MainActivity : Activity() {
         return text(label, 13f, white, true).apply {
             gravity = Gravity.CENTER
             background = rounded(blue, 12f)
-            setPadding(8, 8, 8, 8)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
         }
     }
 
@@ -510,7 +504,6 @@ class MainActivity : Activity() {
         for (i in 0 until timeframeRow.childCount) {
 
             val item = timeframeRow.getChildAt(i) as TextView
-
             val selected = item.text.toString() == timeframe
 
             item.background = rounded(
@@ -518,9 +511,7 @@ class MainActivity : Activity() {
                 12f
             )
 
-            item.setTextColor(
-                if (selected) bg else white
-            )
+            item.setTextColor(if (selected) bg else white)
         }
     }
 
@@ -534,7 +525,7 @@ class MainActivity : Activity() {
 
             val item = text(name, 12f, white, true)
             item.gravity = Gravity.CENTER
-            item.setPadding(14, 12, 14, 12)
+            item.setPadding(dp(14), dp(12), dp(14), dp(12))
 
             item.background = rounded(
                 if (market == name) blue else card,
@@ -542,7 +533,6 @@ class MainActivity : Activity() {
             )
 
             item.setOnClickListener {
-
                 market = name
                 showMarketOptions()
                 updateOverview()
@@ -551,15 +541,14 @@ class MainActivity : Activity() {
 
             val params = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                44
+                dp(44)
             )
 
-            params.setMargins(3, 3, 3, 3)
+            params.setMargins(dp(3), dp(3), dp(3), dp(3))
             marketOptions.addView(item, params)
         }
 
-        selectedMarketText.text =
-            "SELECTED MARKET: $market"
+        selectedMarketText.text = "SELECTED MARKET: $market"
     }
 
     // OVERVIEW
@@ -606,7 +595,6 @@ class MainActivity : Activity() {
         signalStatus.text = "● REQUESTING DATA"
         signalStatus.setTextColor(yellow)
         signalMessage.text = "Connecting to signal endpoint..."
-
         refreshButton.text = "PLEASE WAIT"
 
         val requestedMarket = market
@@ -651,7 +639,6 @@ class MainActivity : Activity() {
                 if (code in 200..299) {
 
                     val json = JSONObject(body)
-
                     val data = json.optJSONObject("data") ?: json
 
                     resultSignal =
@@ -665,25 +652,24 @@ class MainActivity : Activity() {
                         data.optString("confidence", "--"))
 
                     resultMessage =
-                        data.optString("message",
-                        "Backend response received.")
+                        data.optString(
+                            "message",
+                            "Backend response received."
+                        )
 
                     if (resultSignal !in
                         listOf("BUY", "SELL", "HOLD")) {
 
                         resultSignal = ""
                         errorMessage =
-                            "No valid BUY / SELL / HOLD signal in response."
+                            "No valid signal in backend response."
                     }
 
                 } else {
-
-                    errorMessage =
-                        "Backend HTTP error: $code"
+                    errorMessage = "Backend HTTP error: $code"
                 }
 
             } catch (e: Exception) {
-
                 errorMessage =
                     "Connection error: ${e.message ?: "Unknown error"}"
             }
@@ -726,9 +712,7 @@ class MainActivity : Activity() {
                     signalStatus.text = "● DATA UNAVAILABLE"
                     signalStatus.setTextColor(yellow)
 
-                    strengthText.text =
-                        "Signal Strength: --"
-
+                    strengthText.text = "Signal Strength: --"
                     signalMessage.text = errorMessage
                 }
             }
@@ -752,8 +736,7 @@ class MainActivity : Activity() {
                 connection.readTimeout = 10000
                 connection.requestMethod = "GET"
 
-                val success =
-                    connection.responseCode == 200
+                val success = connection.responseCode == 200
 
                 connection.disconnect()
 
@@ -773,10 +756,7 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
 
                 runOnUiThread {
-
-                    statusText.text =
-                        "● CONNECTION ERROR"
-
+                    statusText.text = "● CONNECTION ERROR"
                     statusText.setTextColor(Color.RED)
                 }
             }
