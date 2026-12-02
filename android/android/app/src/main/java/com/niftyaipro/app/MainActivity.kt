@@ -1,697 +1,350 @@
-
 package com.niftyaipro.app
 
 import android.app.Activity
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.graphics.Canvas
-import android.graphics.Paint
 import android.graphics.Color
 import android.graphics.Typeface
-import android.graphics.Path
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
-import android.view.ViewGroup
 import android.widget.*
 import java.net.HttpURLConnection
 import java.net.URL
-import org.json.JSONObject
+import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
 
-    private val baseUrl = "https://nifty-ai-pro-axk8.onrender.com"
-
-    private val bg = Color.rgb(8, 16, 31)
-    private val card = Color.rgb(29, 47, 68)
-    private val blue = Color.rgb(25, 139, 255)
-    private val green = Color.rgb(34, 210, 153)
+    private val bg = Color.rgb(8, 15, 32)
+    private val card = Color.rgb(18, 29, 52)
+    private val blue = Color.rgb(45, 130, 255)
+    private val green = Color.rgb(35, 210, 135)
     private val white = Color.WHITE
-    private val muted = Color.rgb(169, 190, 210)
+    private val muted = Color.rgb(155, 172, 198)
 
-    private lateinit var content: LinearLayout
-    private lateinit var status: TextView
+    private lateinit var mainLayout: LinearLayout
+    private lateinit var marketOptions: LinearLayout
+    private lateinit var selectedMarketText: TextView
+    private lateinit var statusText: TextView
+    private lateinit var overviewText: TextView
 
-    private var segment = "INDEX"
+    private var category = "INDEX"
     private var market = "NIFTY 50"
     private var timeframe = "5 MIN"
-    private var tab = "HOME"
 
-    private val handler = Handler(Looper.getMainLooper())
+    private val markets = mapOf(
+        "INDEX" to listOf("NIFTY 50", "BANK NIFTY"),
+        "COMMODITY" to listOf("GOLD", "SILVER", "CRUDE OIL", "NATURAL GAS"),
+        "EQUITY" to listOf(
+            "RELIANCE", "TCS", "INFOSYS",
+            "HDFC BANK", "ICICI BANK"
+        )
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        val main = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(bg)
-        }
-
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(22, 25, 22, 18)
-        }
-
-        header.addView(label("NIFTY AI PRO", 29f, white, true))
-        header.addView(
-            label("FOR SMART TRADER  •  MARKET INTELLIGENCE", 12f, muted, true)
-        )
-
-        status = label("● BACKEND: CHECKING...", 13f, green, true)
-        status.setPadding(0, 15, 0, 0)
-        header.addView(status)
-        main.addView(header)
-
-        val scroll = ScrollView(this)
-
-        content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(16, 5, 16, 20)
-        }
-
-        scroll.addView(content)
-        main.addView(
-            scroll,
-            LinearLayout.LayoutParams(-1, 0, 1f)
-        )
-
-        val nav = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(4, 8, 4, 8)
-            setBackgroundColor(Color.rgb(14, 25, 42))
-        }
-
-        listOf("HOME", "CHARTS", "ALERTS", "PORTFOLIO", "SETTINGS")
-            .forEach { tabName ->
-
-                val item = label(tabName, 10f, white, true).apply {
-                    gravity = Gravity.CENTER
-                    background = shape(
-                        if (tab == tabName) blue else bg, 10
-                    )
-                    setPadding(2, 15, 2, 15)
-
-                    setOnClickListener {
-                        tab = tabName
-                        showScreen()
-                    }
-                }
-
-                nav.addView(
-                    item,
-                    LinearLayout.LayoutParams(0, 48, 1f).apply {
-                        setMargins(2, 0, 2, 0)
-                    }
-                )
-            }
-
-        main.addView(nav)
-        setContentView(main)
-
-        showScreen()
+        showDashboard()
         checkBackend()
     }
 
-    private fun label(
+    private fun rounded(color: Int, radius: Float = 18f): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius
+        }
+    }
+
+    private fun text(
         value: String,
         size: Float,
-        color: Int,
+        color: Int = white,
         bold: Boolean = false
     ): TextView {
         return TextView(this).apply {
             text = value
             textSize = size
             setTextColor(color)
-            if (bold) typeface = Typeface.DEFAULT_BOLD
+            if (bold) setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER_VERTICAL
         }
     }
 
-    private fun shape(color: Int, radius: Int): GradientDrawable {
-        return GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = radius.toFloat()
-        }
+    private fun addSpace(parent: LinearLayout, height: Int = 12) {
+        parent.addView(View(this), LinearLayout.LayoutParams(1, height))
     }
 
-    private fun heading(value: String) {
-        val t = label(value, 17f, blue, true)
-        t.setPadding(2, 22, 2, 12)
-        content.addView(t)
-    }
-
-    private fun makeCard(view: View) {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(17, 17, 17, 17)
-            background = shape(card, 20)
-        }
-
-        box.addView(view)
-
-        content.addView(
-            box,
-            LinearLayout.LayoutParams(-1, -2).apply {
-                bottomMargin = 12
+    private fun addHeading(value: String) {
+        mainLayout.addView(
+            text(value, 17f, white, true).apply {
+                setPadding(4, 12, 4, 8)
             }
         )
     }
 
-    private fun segmentCard(
-        icon: String,
-        name: String,
-        subtitle: String,
-        selected: Boolean,
-        action: () -> Unit
-    ): LinearLayout {
-
+    private fun makeCard(): LinearLayout {
         return LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(5, 15, 5, 15)
-
-            background = shape(
-                if (selected) Color.rgb(39, 65, 91) else card,
-                18
-            )
-
-            addView(
-                label(icon, 25f, green, true).apply {
-                    gravity = Gravity.CENTER
-                }
-            )
-
-            addView(
-                label(name, 14f, white, true).apply {
-                    gravity = Gravity.CENTER
-                    setPadding(0, 8, 0, 8)
-                }
-            )
-
-            addView(
-                label(subtitle, 12f, muted).apply {
-                    gravity = Gravity.CENTER
-                }
-            )
-
-            setOnClickListener { action() }
+            setPadding(14, 14, 14, 14)
+            background = rounded(card)
         }
     }
 
-    private fun actionButton(
-        value: String,
-        selected: Boolean,
-        action: () -> Unit
-    ) {
-        val b = label(value, 14f, white, true).apply {
-            gravity = Gravity.CENTER
-            background = shape(
-                if (selected) blue else Color.rgb(22, 36, 55),
-                12
-            )
-            setPadding(10, 13, 10, 13)
-            setOnClickListener { action() }
+    private fun showDashboard() {
+        val scroll = ScrollView(this)
+        mainLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 20, 16, 20)
+            setBackgroundColor(bg)
         }
 
-        content.addView(
-            b,
-            LinearLayout.LayoutParams(-1, -2).apply {
-                bottomMargin = 7
-            }
+        scroll.addView(mainLayout)
+        setContentView(scroll)
+
+        mainLayout.addView(
+            text("NIFTY AI PRO", 27f, blue, true)
         )
+        mainLayout.addView(
+            text("FOR SMART TRADER • MARKET INTELLIGENCE", 11f, muted, true)
+        )
+
+        addSpace(mainLayout, 12)
+
+        statusText = text("● CHECKING BACKEND...", 12f, green, true)
+        mainLayout.addView(statusText)
+
+        addHeading("SELECT MARKET CATEGORY")
+
+        val categoryRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
+        val categories = listOf(
+            Triple("📊", "INDEX", "INDEX"),
+            Triple("🪙", "COMMODITY", "COMMODITY"),
+            Triple("🏢", "EQUITY", "EQUITY")
+        )
+
+        categories.forEach { item ->
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(4, 16, 4, 16)
+                background = rounded(card)
+                isClickable = true
+                isFocusable = true
+            }
+
+            val icon = text(item.first, 27f, white)
+            icon.gravity = Gravity.CENTER
+
+            val label = text(item.second, 11f, white, true)
+            label.gravity = Gravity.CENTER
+
+            box.addView(icon)
+            addSpace(box, 7)
+            box.addView(label)
+
+            box.setOnClickListener {
+                category = item.third
+                market = markets[category]!!.first()
+                showMarketOptions()
+                updateOverview()
+            }
+
+            val params = LinearLayout.LayoutParams(0, 112, 1f)
+            params.setMargins(4, 0, 4, 0)
+            categoryRow.addView(box, params)
+        }
+
+        mainLayout.addView(categoryRow)
+
+        addHeading("CHOOSE MARKET")
+
+        marketOptions = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        mainLayout.addView(marketOptions)
+
+        selectedMarketText = text("SELECTED MARKET: $market", 14f, green, true)
+        mainLayout.addView(selectedMarketText)
+
+        addHeading("MARKET OVERVIEW")
+
+        val overviewCard = makeCard()
+        overviewText = text(
+            "Market: $market\n\nPrice: Waiting for data\nRSI: --\nEMA 9 / 21: --\nMACD: --",
+            15f,
+            white
+        )
+        overviewCard.addView(overviewText)
+        mainLayout.addView(overviewCard)
+
+        addHeading("TIMEFRAME")
+
+        val timeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+
+        listOf("5 MIN", "15 MIN").forEach { tf ->
+            val b = button(tf)
+            b.setOnClickListener {
+                timeframe = tf
+                updateOverview()
+            }
+            val p = LinearLayout.LayoutParams(0, 48, 1f)
+            p.setMargins(4, 0, 4, 0)
+            timeRow.addView(b, p)
+        }
+        mainLayout.addView(timeRow)
+
+        addHeading("CHART ANALYSIS")
+
+        val chartCard = makeCard()
+        chartCard.addView(
+            text("SAMPLE CHART PREVIEW", 13f, green, true)
+        )
+        addSpace(chartCard, 8)
+        chartCard.addView(
+            text(
+                "▂   ▄   ▃   ▆   ▅   ▇   ▄   ▆   ▇",
+                25f,
+                green,
+                true
+            )
+        )
+        addSpace(chartCard, 8)
+        chartCard.addView(
+            text(
+                "Support: --\nResistance: --\nPattern: Awaiting market data\n\nThis is a sample preview, not live market data.",
+                13f,
+                muted
+            )
+        )
+        mainLayout.addView(chartCard)
+
+        addHeading("BOTTOM MENU")
+
+        val nav = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
+        listOf("HOME", "CHARTS", "ALERTS", "PORTFOLIO", "SETTINGS")
+            .forEach { name ->
+                val item = text(name, 9f, white, true)
+                item.gravity = Gravity.CENTER
+                item.setPadding(3, 14, 3, 14)
+                nav.addView(
+                    item,
+                    LinearLayout.LayoutParams(0, 48, 1f)
+                )
+                item.setOnClickListener {
+                    Toast.makeText(
+                        this@MainActivity,
+                        "$name section",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+
+        mainLayout.addView(nav)
+
+        addSpace(mainLayout, 15)
+        mainLayout.addView(
+            text(
+                "Educational analysis only • Paper mode • No real orders",
+                11f,
+                muted
+            )
+        )
+
+        showMarketOptions()
     }
 
-    private fun showScreen() {
-        content.removeAllViews()
-
-        when (tab) {
-            "HOME" -> showHome()
-            "CHARTS" -> showCharts()
-            "ALERTS" -> showAlerts()
-            "PORTFOLIO" -> showPortfolio()
-            else -> showSettings()
+    private fun button(label: String): TextView {
+        return text(label, 13f, white, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(blue, 12f)
+            setPadding(8, 8, 8, 8)
         }
     }
 
-    private fun showHome() {
-
-        heading("MARKET SEGMENTS")
+    private fun showMarketOptions() {
+        marketOptions.removeAllViews()
 
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
         }
 
-        val segments = listOf(
-            Triple("⌁", "INDEX", "NIFTY 50"),
-            Triple("◇", "COMMODITY", "GOLD / SILVER"),
-            Triple("▥", "EQUITY", "STOCKS")
-        )
-
-        segments.forEach { item ->
-
-            row.addView(
-                segmentCard(
-                    item.first,
-                    item.second,
-                    item.third,
-                    segment == item.second
-                ) {
-                    segment = item.second
-
-                    market = when (segment) {
-                        "INDEX" -> "NIFTY 50"
-                        "COMMODITY" -> "GOLD"
-                        else -> "RELIANCE"
-                    }
-
-                    showScreen()
-                },
-                LinearLayout.LayoutParams(0, 112, 1f).apply {
-                    setMargins(3, 0, 3, 0)
-                }
+        markets[category]?.forEach { name ->
+            val item = text(name, 11f, white, true)
+            item.gravity = Gravity.CENTER
+            item.setPadding(9, 13, 9, 13)
+            item.background = rounded(
+                if (market == name) blue else card,
+                12f
             )
-        }
+            item.setOnClickListener {
+                market = name
+                showMarketOptions()
+                updateOverview()
+            }
 
-        content.addView(row)
-
-        heading("SELECT MARKET")
-
-        val markets = when (segment) {
-            "INDEX" -> listOf("NIFTY 50", "BANK NIFTY")
-            "COMMODITY" -> listOf(
-                "GOLD", "SILVER", "CRUDE OIL", "NATURAL GAS"
+            val params = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
             )
-            else -> listOf(
-                "RELIANCE", "TCS", "INFOSYS",
-                "HDFC BANK", "ICICI BANK"
-            )
+            params.setMargins(3, 3, 3, 3)
+            row.addView(item, params)
         }
 
-        val spinner = Spinner(this)
-
-        val adapter = object : ArrayAdapter<String>(
-            this,
-            android.R.layout.simple_spinner_item,
-            markets
-        ) {
-            override fun getView(
-                position: Int,
-                convertView: View?,
-                parent: ViewGroup
-            ): View {
-                return label(
-                    getItem(position) ?: "",
-                    16f,
-                    white,
-                    true
-                ).apply {
-                    setPadding(12, 16, 12, 16)
-                }
-            }
-
-            override fun getDropDownView(
-                position: Int,
-                convertView: View?,
-                parent: ViewGroup
-            ): View {
-                return label(
-                    getItem(position) ?: "",
-                    16f,
-                    white
-                ).apply {
-                    setPadding(18, 15, 18, 15)
-                    setBackgroundColor(card)
-                }
-            }
-        }
-
-        spinner.adapter = adapter
-        spinner.background = shape(card, 16)
-
-        val index = markets.indexOf(market)
-        spinner.setSelection(if (index >= 0) index else 0)
-
-        spinner.onItemSelectedListener =
-            object : AdapterView.OnItemSelectedListener {
-
-                override fun onNothingSelected(
-                    parent: AdapterView<*>?
-                ) {}
-
-                override fun onItemSelected(
-                    parent: AdapterView<*>?,
-                    view: View?,
-                    position: Int,
-                    id: Long
-                ) {
-                    market = markets[position]
-                }
-            }
-
-        makeCard(spinner)
-
-        heading("TIMEFRAME")
-
-        listOf("5 MIN", "15 MIN").forEach { time ->
-
-            actionButton(time, timeframe == time) {
-                timeframe = time
-                showScreen()
-            }
-        }
-
-        heading("MARKET OVERVIEW")
-
-        val overview = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-
-        top.addView(
-            label("MARKET OVERVIEW", 16f, white, true),
-            LinearLayout.LayoutParams(0, -2, 1f)
-        )
-
-        top.addView(
-            label("DATA PENDING", 11f, Color.rgb(255, 178, 85), true)
-                .apply {
-                    background = shape(
-                        Color.rgb(83, 57, 48), 20
-                    )
-                    setPadding(10, 7, 10, 7)
-                }
-        )
-
-        overview.addView(top)
-
-        overview.addView(
-            label(market, 29f, white, true).apply {
-                setPadding(0, 25, 0, 8)
-            }
-        )
-
-        overview.addView(
-            label("Verified live price pending", 14f, muted)
-        )
-
-        overview.addView(
-            View(this).apply {
-                setBackgroundColor(Color.rgb(79, 100, 123))
-            },
-            LinearLayout.LayoutParams(-1, 1).apply {
-                setMargins(0, 20, 0, 18)
-            }
-        )
-
-        val metrics = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-
-        listOf("RSI", "EMA 9/21", "MACD").forEach { metric ->
-
-            metrics.addView(
-                label("$metric\n\n--", 14f, muted),
-                LinearLayout.LayoutParams(0, -2, 1f)
-            )
-        }
-
-        overview.addView(metrics)
-        makeCard(overview)
-
-        heading("CHART ANALYSIS")
-
-        val chartBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        val chartTitle = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-        }
-
-        chartTitle.addView(
-            label("Candlestick Chart", 14f, white),
-            LinearLayout.LayoutParams(0, -2, 1f)
-        )
-
-        chartTitle.addView(
-            label("5 MIN | 15 MIN", 13f, green, true)
-        )
-
-        chartBox.addView(chartTitle)
-
-        chartBox.addView(
-            SampleChart(this),
-            LinearLayout.LayoutParams(-1, 190).apply {
-                topMargin = 15
-                bottomMargin = 12
-            }
-        )
-
-        chartBox.addView(
-            label("Pattern • Support • Resistance", 13f, muted)
-        )
-
-        makeCard(chartBox)
-
-        heading("AI MARKET ANALYSIS")
-
-        val analysis = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-
-        analysis.addView(label("HOLD", 30f, muted, true))
-        analysis.addView(
-            label("Waiting for verified market data", 13f, muted)
-        )
-
-        makeCard(analysis)
-
-        heading("BACKEND CONNECTION")
-
-        actionButton("CHECK BACKEND", true) {
-            checkBackend()
-        }
-
-        makeCard(
-            label(
-                "Educational market analysis only.\n" +
-                "Paper analysis mode. No real orders are placed.",
-                12f,
-                muted
-            )
-        )
+        marketOptions.addView(row)
     }
 
-    private fun showCharts() {
-        heading("CHART ANALYSIS")
-        makeCard(SampleChart(this))
-        makeCard(
-            label(
-                "Sample chart preview.\nVerified market data is pending.",
-                14f,
-                muted
-            )
-        )
-    }
-
-    private fun showAlerts() {
-        heading("ALERT CENTER")
-
-        makeCard(
-            label(
-                "Breakout Alert: Pending data\n\n" +
-                "Breakdown Alert: Pending data\n\n" +
-                "RSI Alert: Pending data\n\n" +
-                "EMA Alert: Pending data\n\n" +
-                "Notifications are not active yet.",
-                15f,
-                white
-            )
-        )
-    }
-
-    private fun showPortfolio() {
-        heading("PAPER PORTFOLIO")
-
-        makeCard(
-            label(
-                "Virtual Balance: Not configured\n\n" +
-                "Open Positions: 0\n\n" +
-                "Paper Trades: 0\n\n" +
-                "No real money or orders are used.",
-                15f,
-                white
-            )
-        )
-    }
-
-    private fun showSettings() {
-        heading("APP SETTINGS")
-
-        makeCard(
-            label(
-                "NIFTY AI PRO\n\n" +
-                "Version: Multi-Market UI\n\n" +
-                "Backend:\n$baseUrl\n\n" +
-                "Mode: Educational / Paper Analysis",
-                14f,
-                white
-            )
-        )
-
-        actionButton("CHECK BACKEND", true) {
-            checkBackend()
-        }
+    private fun updateOverview() {
+        selectedMarketText.text = "SELECTED MARKET: $market"
+        overviewText.text =
+            "Market: $market\n" +
+            "Timeframe: $timeframe\n\n" +
+            "Price: Waiting for data\n" +
+            "RSI: --\n" +
+            "EMA 9 / 21: --\n" +
+            "MACD: --"
     }
 
     private fun checkBackend() {
-        status.text = "● BACKEND: CONNECTING..."
-        status.setTextColor(Color.YELLOW)
-
-        Thread {
-            var connection: HttpURLConnection? = null
-
+        thread {
             try {
-                connection = URL("$baseUrl/signals")
-                    .openConnection() as HttpURLConnection
-
-                connection.connectTimeout = 15000
-                connection.readTimeout = 15000
+                val url = URL(
+                    "https://nifty-ai-pro-axk8.onrender.com/health"
+                )
+                val connection =
+                    url.openConnection() as HttpURLConnection
+                connection.connectTimeout = 10000
+                connection.readTimeout = 10000
                 connection.requestMethod = "GET"
 
-                val code = connection.responseCode
+                val success = connection.responseCode == 200
+                connection.disconnect()
 
-                val stream = if (code in 200..299) {
-                    connection.inputStream
-                } else {
-                    connection.errorStream
-                }
-
-                val response = stream.bufferedReader().use {
-                    it.readText()
-                }
-
-                if (code !in 200..299) {
-                    throw Exception(response)
-                }
-
-                JSONObject(response)
-
-                handler.post {
-                    status.text = "● BACKEND: CONNECTED"
-                    status.setTextColor(green)
-                }
-
-            } catch (e: Exception) {
-
-                handler.post {
-                    status.text = "● BACKEND: CONNECTION FAILED"
-                    status.setTextColor(Color.RED)
-                }
-
-            } finally {
-                connection?.disconnect()
-            }
-        }.start()
-    }
-
-    private class SampleChart(context: android.content.Context) :
-        View(context) {
-
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-
-            canvas.drawRoundRect(
-                0f,
-                0f,
-                width.toFloat(),
-                height.toFloat(),
-                18f,
-                18f,
-                Paint().apply {
-                    color = Color.rgb(9, 18, 31)
-                }
-            )
-
-            val grid = Paint().apply {
-                color = Color.rgb(48, 66, 86)
-                strokeWidth = 1f
-            }
-
-            for (i in 1..4) {
-                val y = height * i / 5f
-                canvas.drawLine(
-                    12f, y, width - 12f, y, grid
-                )
-            }
-
-            val values = floatArrayOf(
-                0.68f, 0.60f, 0.72f, 0.55f, 0.63f,
-                0.45f, 0.52f, 0.38f, 0.48f, 0.30f,
-                0.40f, 0.25f, 0.32f, 0.18f, 0.23f
-            )
-
-            val step = (width - 40f) / values.size
-
-            values.forEachIndexed { i, value ->
-
-                val x = 20f + i * step
-                val y = value * height
-
-                paint.color =
-                    if (i % 3 == 0) {
-                        Color.rgb(255, 91, 110)
+                runOnUiThread {
+                    statusText.text = if (success) {
+                        "● BACKEND CONNECTED"
                     } else {
-                        Color.rgb(34, 210, 153)
+                        "● BACKEND NOT AVAILABLE"
                     }
-
-                paint.strokeWidth = 3f
-
-                canvas.drawLine(
-                    x, y - 13f, x, y + 13f, paint
-                )
-
-                canvas.drawRect(
-                    x - 4f, y - 7f, x + 4f, y + 7f, paint
-                )
-            }
-
-            paint.color = Color.rgb(25, 139, 255)
-            paint.strokeWidth = 2f
-            paint.style = Paint.Style.STROKE
-
-            val path = Path()
-
-            values.forEachIndexed { i, value ->
-                val x = 20f + i * step
-                val y = value * height + 22f
-
-                if (i == 0) {
-                    path.moveTo(x, y)
-                } else {
-                    path.lineTo(x, y)
+                    statusText.setTextColor(
+                        if (success) green else Color.RED
+                    )
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    statusText.text = "● CONNECTION ERROR"
+                    statusText.setTextColor(Color.RED)
                 }
             }
-
-            canvas.drawPath(path, paint)
-            paint.style = Paint.Style.FILL
-
-            paint.color = Color.rgb(169, 190, 210)
-            paint.textSize = 11f
-
-            canvas.drawText(
-                "SAMPLE CHART PREVIEW",
-                15f,
-                height - 12f,
-                paint
-            )
         }
     }
 }
