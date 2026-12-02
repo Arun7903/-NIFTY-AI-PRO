@@ -1,78 +1,126 @@
 
-from fastapi import FastAPI, Query, HTTPException
+import os
+import json
 from datetime import datetime, timezone
-from typing import List
+from urllib.parse import quote
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError, URLError
+
+from fastapi import FastAPI, HTTPException
 
 app = FastAPI(
     title="NIFTY AI PRO",
-    description="Professional Technical Analysis Engine",
-    version="5.0.0"
+    description="Read-only AI Market Data Assistant",
+    version="6.0.0"
 )
 
-MARKETS = ["NIFTY 50", "BANK NIFTY"]
+INSTRUMENTS = {
+    "NIFTY 50": "NSE_INDEX|Nifty 50",
+    "BANK NIFTY": "NSE_INDEX|Nifty Bank"
+}
+
 TIMEFRAMES = ["5 MIN", "15 MIN"]
-SIGNALS = ["BUY", "SELL", "HOLD"]
 
 
-def current_time():
-    return datetime.now(timezone.utc).isoformat()
+def fetch_upstox_quote(market):
+    token = os.getenv("UPSTOX_ACCESS_TOKEN")
 
-
-def calculate_ema(values: List[float], period: int):
-    if len(values) < period:
-        raise ValueError(
-            f"At least {period} prices required for EMA"
+    if not token:
+        raise HTTPException(
+            status_code=503,
+            detail="UPSTOX_ACCESS_TOKEN is missing in Render Environment Variables"
         )
 
-    ema = sum(values[:period]) / period
-    multiplier = 2 / (period + 1)
+    market_name = market.strip().upper()
 
-    for price in values[period:]:
-        ema = (price - ema) * multiplier + ema
-
-    return ema
-
-
-def calculate_rsi(values: List[float], period=14):
-    if len(values) <= period:
-        raise ValueError(
-            f"At least {period + 1} prices required for RSI"
+    if market_name not in INSTRUMENTS:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported market. Use NIFTY 50 or BANK NIFTY."
         )
 
-    changes = [
-        values[i] - values[i - 1]
-        for i in range(1, len(values))
-    ]
+    instrument_key = INSTRUMENTS[market_name]
 
-    gains = [max(change, 0) for change in changes]
-    losses = [max(-change, 0) for change in changes]
+    api_url = (
+        "https://api.upstox.com/v3/market-quote/quotes"
+        "?instrument_key=" + quote(instrument_key, safe="")
+    )
 
-    avg_gain = sum(gains[:period]) / period
-    avg_loss = sum(losses[:period]) / period
+    request = Request(
+        api_url,
+        headers={
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + token
+        },
+        method="GET"
+    )
 
-    for i in range(period, len(changes)):
-        avg_gain = (
-            avg_gain * (period - 1) + gains[i]
-        ) / period
+    try:
+        with urlopen(request, timeout=15) as response:
+            result = json.loads(response.read().decode("utf-8"))
 
-        avg_loss = (
-            avg_loss * (period - 1) + losses[i]
-        ) / period
+    except HTTPError as error:
+        if error.code == 401:
+            message = "Upstox returned 401. Access token is invalid or expired."
+        elif error.code == 403:
+            message = "Upstox returned 403. Check API permissions."
+        elif error.code == 429:
+            message = "Upstox rate limit reached. Try again later."
+        else:
+            message = "Upstox API returned HTTP " + str(error.code)
 
-    if avg_loss == 0:
-        return 100.0 if avg_gain > 0 else 50.0
+        raise HTTPException(
+            status_code=error.code,
+            detail=message
+        )
 
-    rs = avg_gain / avg_loss
-    return 100 - (100 / (1 + rs))
+    except URLError:
+        raise HTTPException(
+            status_code=502,
+            detail="Could not connect to Upstox API."
+        )
+
+    except Exception:
+        raise HTTPException(
+            status_code=502,
+            detail="Could not read Upstox response."
+        )
+
+    data = result.get("data", {})
+    response_key = instrument_key.replace("|", ":")
+
+    quote_data = data.get(response_key)
+
+    if not quote_data:
+        raise HTTPException(
+            status_code=502,
+            detail="Upstox did not return the requested instrument."
+        )
+
+    ohlc = quote_data.get("ohlc") or {}
+
+    return {
+        "market": market_name,
+        "instrument_key": instrument_key,
+        "last_price": quote_data.get("last_price"),
+        "open": ohlc.get("open"),
+        "high": ohlc.get("high"),
+        "low": ohlc.get("low"),
+        "previous_close": quote_data.get("prev_close_price"),
+        "volume": quote_data.get("volume"),
+        "net_change": quote_data.get("net_change"),
+        "timestamp": quote_data.get("timestamp"),
+        "live_data": True
+    }
 
 
 @app.get("/")
 def home():
     return {
         "app": "NIFTY AI PRO",
-        "status": "running",
-        "version": "5.0.0",
-        "message": "Backend is operational"
+        "version": "6.0.0",
+        "status": "running"
     }
 
 
@@ -80,112 +128,70 @@ def home():
 def health():
     return {
         "status": "healthy",
-        "timestamp": current_time()
+        "version": "6.0.0",
+        "timestamp": datetime.now(timezone.utc).isoformat()
     }
 
 
 @app.get("/signals")
 def signals():
     return {
-        "markets": MARKETS,
+        "markets": list(INSTRUMENTS.keys()),
         "timeframes": TIMEFRAMES,
-        "available_signals": SIGNALS,
+        "available_signals": ["BUY", "SELL", "HOLD"],
         "mode": "PAPER_TRADING",
         "live_data": False,
         "engine": "RSI_EMA_ANALYSIS",
-        "message": "Signal engine ready for market data",
-        "timestamp": current_time()
+        "message": "Backend ready. Check market-data endpoint for live quotes."
+    }
+
+
+@app.get("/market-data/{market}")
+def market_data(market: str):
+    quote_result = fetch_upstox_quote(market)
+
+    return {
+        "app": "NIFTY AI PRO",
+        "version": "6.0.0",
+        "status": "success",
+        "data": quote_result
     }
 
 
 @app.get("/signals/{market}/{timeframe}")
 def market_signal(market: str, timeframe: str):
-    selected_market = market.upper().replace("_", " ")
-    selected_timeframe = timeframe.upper().replace("_", " ")
+    market_name = market.strip().upper()
+    timeframe_name = timeframe.strip().upper()
 
-    valid_markets = {
-        "NIFTY 50": "NIFTY 50",
-        "BANK NIFTY": "BANK NIFTY"
-    }
-
-    valid_timeframes = {
-        "5 MIN": "5 MIN",
-        "15 MIN": "15 MIN"
-    }
-
-    if selected_market not in valid_markets:
+    if timeframe_name not in TIMEFRAMES:
         raise HTTPException(
-            status_code=404,
-            detail="Unsupported market"
+            status_code=400,
+            detail="Use 5 MIN or 15 MIN timeframe."
         )
 
-    if selected_timeframe not in valid_timeframes:
-        raise HTTPException(
-            status_code=404,
-            detail="Unsupported timeframe"
-        )
+    quote_result = fetch_upstox_quote(market_name)
 
     return {
-        "market": valid_markets[selected_market],
-        "timeframe": valid_timeframes[selected_timeframe],
+        "market": market_name,
+        "timeframe": timeframe_name,
         "signal": "HOLD",
         "mode": "PAPER_TRADING",
-        "live_data": False,
-        "message": "Waiting for verified market data",
-        "timestamp": current_time()
+        "live_data": True,
+        "last_price": quote_result["last_price"],
+        "message": (
+            "Live quote received. A verified candle-history "
+            "calculation is still required for RSI and EMA signals."
+        ),
+        "timestamp": datetime.now(timezone.utc).isoformat()
     }
 
 
 @app.get("/indicators")
-def indicators(closes: str = Query(...)):
-    try:
-        values = [
-            float(value.strip())
-            for value in closes.split(",")
-        ]
-
-        if len(values) < 21:
-            raise ValueError(
-                "At least 21 closing prices required"
-            )
-
-        if any(value <= 0 for value in values):
-            raise ValueError(
-                "All prices must be positive"
-            )
-
-        ema9 = calculate_ema(values, 9)
-        ema21 = calculate_ema(values, 21)
-        rsi14 = calculate_rsi(values, 14)
-
-        if ema9 > ema21:
-            trend = "EMA9_ABOVE_EMA21"
-        elif ema9 < ema21:
-            trend = "EMA9_BELOW_EMA21"
-        else:
-            trend = "EMA9_EQUALS_EMA21"
-
-        if rsi14 >= 70:
-            rsi_zone = "UPPER_MOMENTUM_ZONE"
-        elif rsi14 <= 30:
-            rsi_zone = "LOWER_MOMENTUM_ZONE"
-        else:
-            rsi_zone = "MIDDLE_MOMENTUM_ZONE"
-
-        return {
-            "last_price": values[-1],
-            "EMA_9": round(ema9, 2),
-            "EMA_21": round(ema21, 2),
-            "RSI_14": round(rsi14, 2),
-            "trend": trend,
-            "rsi_zone": rsi_zone,
-            "mode": "EDUCATIONAL_PAPER_ANALYSIS",
-            "live_data": False,
-            "timestamp": current_time()
-        }
-
-    except ValueError as error:
-        raise HTTPException(
-            status_code=400,
-            detail=str(error)
-        )
+def indicators():
+    return {
+        "engine": "RSI_EMA_ANALYSIS",
+        "rsi_period": 14,
+        "ema_periods": [9, 21],
+        "status": "WAITING_FOR_CANDLE_DATA",
+        "message": "Indicators require verified historical candle data."
+    }
