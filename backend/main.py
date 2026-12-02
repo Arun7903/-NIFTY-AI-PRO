@@ -4,8 +4,8 @@ from datetime import datetime, timezone
 
 app = FastAPI(
     title="NIFTY AI PRO",
-    description="AI Trading Signal Assistant",
-    version="2.0.0"
+    description="Professional AI Trading Signal Assistant",
+    version="3.0.0"
 )
 
 MARKETS = ["NIFTY 50", "BANK NIFTY"]
@@ -15,7 +15,8 @@ TIMEFRAMES = ["5 MIN", "15 MIN"]
 def home():
     return {
         "app": "NIFTY AI PRO",
-        "status": "running"
+        "status": "running",
+        "version": "3.0.0"
     }
 
 @app.get("/health")
@@ -33,11 +34,13 @@ def signals():
         "available_signals": ["BUY", "SELL", "HOLD"],
         "mode": "PAPER_TRADING",
         "live_data": False,
-        "message": "Signal engine ready for market data"
+        "engine": "TECHNICAL_SIGNAL_ENGINE",
+        "message": "Signal engine ready"
     }
 
 @app.get("/signals/{market}/{timeframe}")
 def market_signal(market: str, timeframe: str):
+
     market = market.upper()
     timeframe = timeframe.upper()
 
@@ -54,6 +57,8 @@ def market_signal(market: str, timeframe: str):
         "entry": None,
         "target": None,
         "stop_loss": None,
-        "status": "WAITING_FOR_LIVE_DATA",
+        "mode": "PAPER_TRADING",
+        "live_data": False,
+        "reason": "Live market data not connected",
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
