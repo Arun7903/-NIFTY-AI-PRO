@@ -1,24 +1,30 @@
 
-
 from fastapi import FastAPI, Query, HTTPException
 from datetime import datetime, timezone
+from typing import List
 
 app = FastAPI(
     title="NIFTY AI PRO",
-    description="Technical Analysis Engine",
-    version="4.0.0"
+    description="Professional Technical Analysis Engine",
+    version="5.0.0"
 )
 
 MARKETS = ["NIFTY 50", "BANK NIFTY"]
 TIMEFRAMES = ["5 MIN", "15 MIN"]
+SIGNALS = ["BUY", "SELL", "HOLD"]
 
 
-def calculate_ema(values, period):
+def current_time():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def calculate_ema(values: List[float], period: int):
     if len(values) < period:
-        raise ValueError("Not enough data")
+        raise ValueError(
+            f"At least {period} prices required for EMA"
+        )
 
     ema = sum(values[:period]) / period
-
     multiplier = 2 / (period + 1)
 
     for price in values[period:]:
@@ -27,9 +33,11 @@ def calculate_ema(values, period):
     return ema
 
 
-def calculate_rsi(values, period=14):
+def calculate_rsi(values: List[float], period=14):
     if len(values) <= period:
-        raise ValueError("Not enough data for RSI")
+        raise ValueError(
+            f"At least {period + 1} prices required for RSI"
+        )
 
     changes = [
         values[i] - values[i - 1]
@@ -52,10 +60,9 @@ def calculate_rsi(values, period=14):
         ) / period
 
     if avg_loss == 0:
-        return 100.0
+        return 100.0 if avg_gain > 0 else 50.0
 
     rs = avg_gain / avg_loss
-
     return 100 - (100 / (1 + rs))
 
 
@@ -64,7 +71,8 @@ def home():
     return {
         "app": "NIFTY AI PRO",
         "status": "running",
-        "version": "4.0.0"
+        "version": "5.0.0",
+        "message": "Backend is operational"
     }
 
 
@@ -72,7 +80,7 @@ def home():
 def health():
     return {
         "status": "healthy",
-        "timestamp": datetime.now(timezone.utc).isoformat()
+        "timestamp": current_time()
     }
 
 
@@ -81,10 +89,50 @@ def signals():
     return {
         "markets": MARKETS,
         "timeframes": TIMEFRAMES,
-        "available_signals": ["BUY", "SELL", "HOLD"],
+        "available_signals": SIGNALS,
         "mode": "PAPER_TRADING",
         "live_data": False,
-        "engine": "RSI_EMA_ANALYSIS"
+        "engine": "RSI_EMA_ANALYSIS",
+        "message": "Signal engine ready for market data",
+        "timestamp": current_time()
+    }
+
+
+@app.get("/signals/{market}/{timeframe}")
+def market_signal(market: str, timeframe: str):
+    selected_market = market.upper().replace("_", " ")
+    selected_timeframe = timeframe.upper().replace("_", " ")
+
+    valid_markets = {
+        "NIFTY 50": "NIFTY 50",
+        "BANK NIFTY": "BANK NIFTY"
+    }
+
+    valid_timeframes = {
+        "5 MIN": "5 MIN",
+        "15 MIN": "15 MIN"
+    }
+
+    if selected_market not in valid_markets:
+        raise HTTPException(
+            status_code=404,
+            detail="Unsupported market"
+        )
+
+    if selected_timeframe not in valid_timeframes:
+        raise HTTPException(
+            status_code=404,
+            detail="Unsupported timeframe"
+        )
+
+    return {
+        "market": valid_markets[selected_market],
+        "timeframe": valid_timeframes[selected_timeframe],
+        "signal": "HOLD",
+        "mode": "PAPER_TRADING",
+        "live_data": False,
+        "message": "Waiting for verified market data",
+        "timestamp": current_time()
     }
 
 
@@ -92,15 +140,19 @@ def signals():
 def indicators(closes: str = Query(...)):
     try:
         values = [
-            float(x.strip())
-            for x in closes.split(",")
+            float(value.strip())
+            for value in closes.split(",")
         ]
 
         if len(values) < 21:
-            raise ValueError("At least 21 closing prices required")
+            raise ValueError(
+                "At least 21 closing prices required"
+            )
 
-        if any(x <= 0 for x in values):
-            raise ValueError("Prices must be positive")
+        if any(value <= 0 for value in values):
+            raise ValueError(
+                "All prices must be positive"
+            )
 
         ema9 = calculate_ema(values, 9)
         ema21 = calculate_ema(values, 21)
@@ -129,8 +181,11 @@ def indicators(closes: str = Query(...)):
             "rsi_zone": rsi_zone,
             "mode": "EDUCATIONAL_PAPER_ANALYSIS",
             "live_data": False,
-            "timestamp": datetime.now(timezone.utc).isoformat()
+            "timestamp": current_time()
         }
 
     except ValueError as error:
-        raise HTTPException(status_code=400, detail=str(error))
+        raise HTTPException(
+            status_code=400,
+            detail=str(error)
+        )
