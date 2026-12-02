@@ -9,6 +9,8 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
 import android.widget.*
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -209,12 +211,58 @@ class MainActivity : Activity() {
         checkBackend()
     }
 
+    // WHITE TEXT SPINNER FIX
     private fun adapter(items: Array<String>): ArrayAdapter<String> {
-        return ArrayAdapter(
+
+        return object : ArrayAdapter<String>(
             this,
-            android.R.layout.simple_spinner_dropdown_item,
+            android.R.layout.simple_spinner_item,
             items
-        )
+        ) {
+
+            override fun getView(
+                position: Int,
+                convertView: View?,
+                parent: ViewGroup
+            ): View {
+
+                val textView = super.getView(
+                    position,
+                    convertView,
+                    parent
+                ) as TextView
+
+                textView.setTextColor(Color.WHITE)
+                textView.textSize = 16f
+                textView.setPadding(8, 8, 8, 8)
+
+                return textView
+            }
+
+            override fun getDropDownView(
+                position: Int,
+                convertView: View?,
+                parent: ViewGroup
+            ): View {
+
+                val textView = super.getDropDownView(
+                    position,
+                    convertView,
+                    parent
+                ) as TextView
+
+                textView.setTextColor(Color.WHITE)
+                textView.textSize = 16f
+                textView.setBackgroundColor(card)
+                textView.setPadding(16, 18, 16, 18)
+
+                return textView
+            }
+        }.also {
+            it.setDropDownViewResource(
+                android.R.layout.simple_spinner_dropdown_item
+            )
+        }
     }
 
     private fun addHeading(root: LinearLayout, text: String) {
@@ -228,13 +276,14 @@ class MainActivity : Activity() {
         root.addView(heading)
     }
 
-    private fun addCard(root: LinearLayout, view: android.view.View) {
+    private fun addCard(root: LinearLayout, view: View) {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(14, 12, 14, 12)
             background = rounded(card, 14)
         }
         box.addView(view)
+
         val params = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
@@ -266,6 +315,7 @@ class MainActivity : Activity() {
                 connection.requestMethod = "GET"
                 connection.connectTimeout = 20000
                 connection.readTimeout = 20000
+
                 connection.setRequestProperty(
                     "Accept",
                     "application/json"
