@@ -1,6 +1,7 @@
 
 import os
 import json
+import unicodedata
 from datetime import datetime, timezone
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -11,7 +12,7 @@ from fastapi import FastAPI, HTTPException
 app = FastAPI(
     title="NIFTY AI PRO",
     description="Read-only AI Market Data Assistant",
-    version="6.0.0"
+    version="6.0.1"
 )
 
 INSTRUMENTS = {
@@ -22,16 +23,26 @@ INSTRUMENTS = {
 TIMEFRAMES = ["5 MIN", "15 MIN"]
 
 
+def clean_text(value):
+    """Remove invisible Unicode formatting characters."""
+    value = unicodedata.normalize("NFKC", str(value))
+
+    return "".join(
+        char for char in value
+        if unicodedata.category(char) != "Cf"
+    ).strip()
+
+
 def fetch_upstox_quote(market):
     token = os.getenv("UPSTOX_ACCESS_TOKEN")
 
     if not token:
         raise HTTPException(
             status_code=503,
-            detail="UPSTOX_ACCESS_TOKEN is missing in Render Environment Variables"
+            detail="UPSTOX_ACCESS_TOKEN is missing in Render Environment Variables."
         )
 
-    market_name = market.strip().upper()
+    market_name = clean_text(market).upper()
 
     if market_name not in INSTRUMENTS:
         raise HTTPException(
@@ -50,7 +61,6 @@ def fetch_upstox_quote(market):
         api_url,
         headers={
             "Accept": "application/json",
-            "Content-Type": "application/json",
             "Authorization": "Bearer " + token
         },
         method="GET"
@@ -58,27 +68,29 @@ def fetch_upstox_quote(market):
 
     try:
         with urlopen(request, timeout=15) as response:
-            result = json.loads(response.read().decode("utf-8"))
+            result = json.loads(
+                response.read().decode("utf-8")
+            )
 
     except HTTPError as error:
         if error.code == 401:
-            message = "Upstox returned 401. Access token is invalid or expired."
+            message = "Upstox authentication failed. Check the access token."
         elif error.code == 403:
-            message = "Upstox returned 403. Check API permissions."
+            message = "Upstox permission denied. Check API permissions."
         elif error.code == 429:
             message = "Upstox rate limit reached. Try again later."
         else:
             message = "Upstox API returned HTTP " + str(error.code)
 
         raise HTTPException(
-            status_code=error.code,
+            status_code=502,
             detail=message
         )
 
-    except URLError:
+    except (URLError, TimeoutError):
         raise HTTPException(
             status_code=502,
-            detail="Could not connect to Upstox API."
+            detail="Could not connect to Upstox."
         )
 
     except Exception:
@@ -87,15 +99,20 @@ def fetch_upstox_quote(market):
             detail="Could not read Upstox response."
         )
 
-    data = result.get("data", {})
+    data = result.get("data") or {}
+
+    # Upstox V3 uses NSE_INDEX:Nifty 50 style response keys.
     response_key = instrument_key.replace("|", ":")
 
     quote_data = data.get(response_key)
 
+    if not quote_data and len(data) == 1:
+        quote_data = next(iter(data.values()))
+
     if not quote_data:
         raise HTTPException(
             status_code=502,
-            detail="Upstox did not return the requested instrument."
+            detail="Quote not found in Upstox response."
         )
 
     ohlc = quote_data.get("ohlc") or {}
@@ -107,6 +124,7 @@ def fetch_upstox_quote(market):
         "open": ohlc.get("open"),
         "high": ohlc.get("high"),
         "low": ohlc.get("low"),
+        "close": ohlc.get("close"),
         "previous_close": quote_data.get("prev_close_price"),
         "volume": quote_data.get("volume"),
         "net_change": quote_data.get("net_change"),
@@ -119,7 +137,7 @@ def fetch_upstox_quote(market):
 def home():
     return {
         "app": "NIFTY AI PRO",
-        "version": "6.0.0",
+        "version": "6.0.1",
         "status": "running"
     }
 
@@ -128,7 +146,7 @@ def home():
 def health():
     return {
         "status": "healthy",
-        "version": "6.0.0",
+        "version": "6.0.1",
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
 
@@ -138,30 +156,29 @@ def signals():
     return {
         "markets": list(INSTRUMENTS.keys()),
         "timeframes": TIMEFRAMES,
-        "available_signals": ["BUY", "SELL", "HOLD"],
-        "mode": "PAPER_TRADING",
+        "mode": "PAPER_ANALYSIS",
         "live_data": False,
         "engine": "RSI_EMA_ANALYSIS",
-        "message": "Backend ready. Check market-data endpoint for live quotes."
+        "message": "Backend ready. Check market-data for live quotes."
     }
 
 
 @app.get("/market-data/{market}")
 def market_data(market: str):
-    quote_result = fetch_upstox_quote(market)
+    result = fetch_upstox_quote(market)
 
     return {
         "app": "NIFTY AI PRO",
-        "version": "6.0.0",
+        "version": "6.0.1",
         "status": "success",
-        "data": quote_result
+        "data": result
     }
 
 
 @app.get("/signals/{market}/{timeframe}")
 def market_signal(market: str, timeframe: str):
-    market_name = market.strip().upper()
-    timeframe_name = timeframe.strip().upper()
+    market_name = clean_text(market).upper()
+    timeframe_name = clean_text(timeframe).upper()
 
     if timeframe_name not in TIMEFRAMES:
         raise HTTPException(
@@ -174,13 +191,13 @@ def market_signal(market: str, timeframe: str):
     return {
         "market": market_name,
         "timeframe": timeframe_name,
-        "signal": "HOLD",
-        "mode": "PAPER_TRADING",
+        "mode": "PAPER_ANALYSIS",
         "live_data": True,
         "last_price": quote_result["last_price"],
+        "analysis_status": "WAITING_FOR_CANDLE_DATA",
         "message": (
-            "Live quote received. A verified candle-history "
-            "calculation is still required for RSI and EMA signals."
+            "Live quote received. RSI and EMA analysis "
+            "requires historical candle data."
         ),
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
@@ -193,5 +210,5 @@ def indicators():
         "rsi_period": 14,
         "ema_periods": [9, 21],
         "status": "WAITING_FOR_CANDLE_DATA",
-        "message": "Indicators require verified historical candle data."
+        "message": "Historical candle data is required for indicator calculations."
     }
