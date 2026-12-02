@@ -9,6 +9,8 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import android.net.Uri
+import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.concurrent.thread
@@ -22,20 +24,33 @@ class MainActivity : Activity() {
     private val selectedGreen = Color.rgb(15, 75, 58)
     private val white = Color.WHITE
     private val muted = Color.rgb(155, 172, 198)
+    private val red = Color.rgb(245, 85, 95)
+    private val yellow = Color.rgb(255, 190, 65)
+
+    private val baseUrl =
+        "https://nifty-ai-pro-axk8.onrender.com"
 
     private lateinit var mainLayout: LinearLayout
     private lateinit var marketOptions: LinearLayout
     private lateinit var selectedMarketText: TextView
     private lateinit var statusText: TextView
     private lateinit var overviewText: TextView
+    private lateinit var signalText: TextView
+    private lateinit var strengthText: TextView
+    private lateinit var signalMessage: TextView
+    private lateinit var signalStatus: TextView
+    private lateinit var refreshButton: TextView
     private lateinit var categoryRow: LinearLayout
     private lateinit var timeframeRow: LinearLayout
 
-    private val categoryBoxes = mutableMapOf<String, LinearLayout>()
+    private val categoryBoxes =
+        mutableMapOf<String, LinearLayout>()
 
     private var category = "INDEX"
     private var market = "NIFTY 50"
     private var timeframe = "5 MIN"
+
+    private var signalLoading = false
 
     private val markets = mapOf(
         "INDEX" to listOf("NIFTY 50", "BANK NIFTY"),
@@ -83,8 +98,10 @@ class MainActivity : Activity() {
         parent: LinearLayout,
         height: Int = 12
     ) {
-        parent.addView(View(this),
-            LinearLayout.LayoutParams(1, height))
+        parent.addView(
+            View(this),
+            LinearLayout.LayoutParams(1, height)
+        )
     }
 
     private fun addHeading(value: String) {
@@ -124,7 +141,7 @@ class MainActivity : Activity() {
 
         mainLayout.addView(
             text(
-                "FOR SMART TRADER • MARKET INTELLIGENCE",
+                "PROFESSIONAL MARKET INTELLIGENCE",
                 11f, muted, true
             )
         )
@@ -135,8 +152,9 @@ class MainActivity : Activity() {
             "● CHECKING BACKEND...",
             12f, green, true
         )
-
         mainLayout.addView(statusText)
+
+        // CATEGORY SECTION
 
         addHeading("SELECT MARKET CATEGORY")
 
@@ -156,7 +174,7 @@ class MainActivity : Activity() {
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(4, 12, 4, 12)
+                setPadding(2, 14, 2, 14)
                 isClickable = true
                 isFocusable = true
             }
@@ -166,15 +184,32 @@ class MainActivity : Activity() {
 
             val label = text(
                 item.second,
-                12f,
+                if (item.second == "COMMODITY") 9.5f else 11f,
                 green,
                 true
             )
-            label.gravity = Gravity.CENTER
 
-            box.addView(icon)
+            label.gravity = Gravity.CENTER
+            label.includeFontPadding = false
+            label.isSingleLine = true
+
+            box.addView(
+                icon,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    42
+                )
+            )
+
             addSpace(box, 8)
-            box.addView(label)
+
+            box.addView(
+                label,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    24
+                )
+            )
 
             categoryBoxes[item.third] = box
 
@@ -183,7 +218,7 @@ class MainActivity : Activity() {
             }
 
             val params = LinearLayout.LayoutParams(
-                0, 112, 1f
+                0, 104, 1f
             )
 
             params.setMargins(4, 0, 4, 0)
@@ -191,23 +226,118 @@ class MainActivity : Activity() {
         }
 
         mainLayout.addView(categoryRow)
-
         updateCategoryAppearance()
+
+        // MARKET SELECTION
 
         addHeading("CHOOSE MARKET")
 
+        val marketScroll = HorizontalScrollView(this)
+        marketScroll.isHorizontalScrollBarEnabled = false
+
         marketOptions = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
+            orientation = LinearLayout.HORIZONTAL
         }
 
-        mainLayout.addView(marketOptions)
+        marketScroll.addView(marketOptions)
+        mainLayout.addView(marketScroll)
 
         selectedMarketText = text(
             "SELECTED MARKET: $market",
             14f, green, true
         )
-
         mainLayout.addView(selectedMarketText)
+
+        // SIGNAL DASHBOARD
+
+        addHeading("AI TRADING SIGNAL")
+
+        val signalCard = makeCard()
+
+        signalStatus = text(
+            "● WAITING FOR SIGNAL",
+            12f, yellow, true
+        )
+        signalCard.addView(signalStatus)
+
+        addSpace(signalCard, 10)
+
+        signalText = text(
+            "NO SIGNAL",
+            25f, white, true
+        )
+        signalText.gravity = Gravity.CENTER
+        signalCard.addView(signalText)
+
+        addSpace(signalCard, 8)
+
+        strengthText = text(
+            "Signal Strength: --",
+            14f, muted, true
+        )
+        signalCard.addView(strengthText)
+
+        addSpace(signalCard, 8)
+
+        // BUY / SELL / HOLD DISPLAY
+
+        val signalRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
+        listOf(
+            Triple("BUY", green, Color.rgb(15, 75, 58)),
+            Triple("SELL", red, Color.rgb(90, 35, 45)),
+            Triple("HOLD", yellow, Color.rgb(85, 65, 25))
+        ).forEach { item ->
+
+            val tile = TextView(this).apply {
+                text = item.first
+                textSize = 12f
+                setTextColor(item.second)
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                background = rounded(item.third, 12f)
+                setPadding(5, 12, 5, 12)
+            }
+
+            val params = LinearLayout.LayoutParams(
+                0, 44, 1f
+            )
+            params.setMargins(4, 0, 4, 0)
+            signalRow.addView(tile, params)
+        }
+
+        signalCard.addView(signalRow)
+
+        addSpace(signalCard, 10)
+
+        signalMessage = text(
+            "Live signal data will appear when supported by backend.",
+            12f, muted
+        )
+        signalCard.addView(signalMessage)
+
+        addSpace(signalCard, 12)
+
+        refreshButton = button("REFRESH SIGNAL")
+
+        refreshButton.setOnClickListener {
+            fetchSignal()
+        }
+
+        signalCard.addView(
+            refreshButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                46
+            )
+        )
+
+        mainLayout.addView(signalCard)
+
+        // OVERVIEW
 
         addHeading("MARKET OVERVIEW")
 
@@ -215,6 +345,7 @@ class MainActivity : Activity() {
 
         overviewText = text(
             "Market: $market\n\n" +
+            "Timeframe: $timeframe\n" +
             "Price: Waiting for data\n" +
             "RSI: --\n" +
             "EMA 9 / 21: --\n" +
@@ -224,6 +355,8 @@ class MainActivity : Activity() {
 
         overviewCard.addView(overviewText)
         mainLayout.addView(overviewCard)
+
+        // TIMEFRAME
 
         addHeading("TIMEFRAME")
 
@@ -239,26 +372,28 @@ class MainActivity : Activity() {
                 timeframe = tf
                 updateOverview()
                 updateTimeframeAppearance()
+                fetchSignal()
             }
 
             val p = LinearLayout.LayoutParams(
                 0, 48, 1f
             )
-
             p.setMargins(4, 0, 4, 0)
+
             timeframeRow.addView(b, p)
         }
 
         mainLayout.addView(timeframeRow)
-
         updateTimeframeAppearance()
+
+        // CHART
 
         addHeading("CHART ANALYSIS")
 
         val chartCard = makeCard()
 
         chartCard.addView(
-            text("SAMPLE CHART PREVIEW", 13f, green, true)
+            text("CHART PREVIEW", 13f, green, true)
         )
 
         addSpace(chartCard, 8)
@@ -277,12 +412,14 @@ class MainActivity : Activity() {
                 "Support: --\n" +
                 "Resistance: --\n" +
                 "Pattern: Awaiting market data\n\n" +
-                "This is a sample preview, not live market data.",
+                "Sample preview - not live market data.",
                 13f, muted
             )
         )
 
         mainLayout.addView(chartCard)
+
+        // BOTTOM MENU
 
         addHeading("BOTTOM MENU")
 
@@ -328,6 +465,8 @@ class MainActivity : Activity() {
         showMarketOptions()
     }
 
+    // CATEGORY
+
     private fun selectCategory(newCategory: String) {
 
         if (newCategory !in markets) return
@@ -338,22 +477,25 @@ class MainActivity : Activity() {
         updateCategoryAppearance()
         showMarketOptions()
         updateOverview()
+        resetSignal()
     }
 
     private fun updateCategoryAppearance() {
 
         categoryBoxes.forEach { (name, box) ->
 
-            val isSelected = name == category
+            val selected = name == category
 
             box.background = rounded(
-                if (isSelected) selectedGreen else card,
+                if (selected) selectedGreen else card,
                 16f
             )
 
-            box.alpha = if (isSelected) 1f else 0.85f
+            box.alpha = if (selected) 1f else 0.85f
         }
     }
+
+    // BUTTON
 
     private fun button(label: String): TextView {
         return text(label, 13f, white, true).apply {
@@ -382,20 +524,17 @@ class MainActivity : Activity() {
         }
     }
 
+    // MARKET OPTIONS
+
     private fun showMarketOptions() {
 
         marketOptions.removeAllViews()
 
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-
         markets[category]?.forEach { name ->
 
-            val item = text(name, 11f, white, true)
+            val item = text(name, 12f, white, true)
             item.gravity = Gravity.CENTER
-            item.setPadding(9, 13, 9, 13)
+            item.setPadding(14, 12, 14, 12)
 
             item.background = rounded(
                 if (market == name) blue else card,
@@ -405,23 +544,25 @@ class MainActivity : Activity() {
             item.setOnClickListener {
 
                 market = name
-
                 showMarketOptions()
                 updateOverview()
+                resetSignal()
             }
 
             val params = LinearLayout.LayoutParams(
-                0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                1f
+                44
             )
 
             params.setMargins(3, 3, 3, 3)
-            row.addView(item, params)
+            marketOptions.addView(item, params)
         }
 
-        marketOptions.addView(row)
+        selectedMarketText.text =
+            "SELECTED MARKET: $market"
     }
+
+    // OVERVIEW
 
     private fun updateOverview() {
 
@@ -437,15 +578,172 @@ class MainActivity : Activity() {
             "MACD: --"
     }
 
+    // SIGNAL RESET
+
+    private fun resetSignal() {
+
+        signalText.text = "NO SIGNAL"
+        signalText.setTextColor(white)
+
+        signalStatus.text = "● WAITING FOR SIGNAL"
+        signalStatus.setTextColor(yellow)
+
+        strengthText.text = "Signal Strength: --"
+
+        signalMessage.text =
+            "Press REFRESH SIGNAL to request backend data."
+    }
+
+    // FETCH SIGNAL
+
+    private fun fetchSignal() {
+
+        if (signalLoading) return
+
+        signalLoading = true
+
+        signalText.text = "LOADING..."
+        signalStatus.text = "● REQUESTING DATA"
+        signalStatus.setTextColor(yellow)
+        signalMessage.text = "Connecting to signal endpoint..."
+
+        refreshButton.text = "PLEASE WAIT"
+
+        val requestedMarket = market
+        val requestedTimeframe = timeframe
+
+        thread {
+
+            var resultSignal = ""
+            var resultStrength = "--"
+            var resultMessage = ""
+            var errorMessage = ""
+
+            try {
+
+                val url = URL(
+                    "$baseUrl/signals/" +
+                    "${Uri.encode(requestedMarket)}/" +
+                    "${Uri.encode(requestedTimeframe)}"
+                )
+
+                val connection =
+                    url.openConnection() as HttpURLConnection
+
+                connection.connectTimeout = 15000
+                connection.readTimeout = 15000
+                connection.requestMethod = "GET"
+
+                val code = connection.responseCode
+
+                val stream = if (code in 200..299) {
+                    connection.inputStream
+                } else {
+                    connection.errorStream
+                }
+
+                val body = stream?.bufferedReader()?.use {
+                    it.readText()
+                } ?: ""
+
+                connection.disconnect()
+
+                if (code in 200..299) {
+
+                    val json = JSONObject(body)
+
+                    val data = json.optJSONObject("data") ?: json
+
+                    resultSignal =
+                        data.optString("signal",
+                        data.optString("recommendation",
+                        data.optString("action", "")))
+                            .uppercase()
+
+                    resultStrength =
+                        data.optString("strength",
+                        data.optString("confidence", "--"))
+
+                    resultMessage =
+                        data.optString("message",
+                        "Backend response received.")
+
+                    if (resultSignal !in
+                        listOf("BUY", "SELL", "HOLD")) {
+
+                        resultSignal = ""
+                        errorMessage =
+                            "No valid BUY / SELL / HOLD signal in response."
+                    }
+
+                } else {
+
+                    errorMessage =
+                        "Backend HTTP error: $code"
+                }
+
+            } catch (e: Exception) {
+
+                errorMessage =
+                    "Connection error: ${e.message ?: "Unknown error"}"
+            }
+
+            runOnUiThread {
+
+                signalLoading = false
+                refreshButton.text = "REFRESH SIGNAL"
+
+                if (market != requestedMarket ||
+                    timeframe != requestedTimeframe) {
+                    return@runOnUiThread
+                }
+
+                if (resultSignal.isNotEmpty()) {
+
+                    signalText.text = resultSignal
+
+                    signalText.setTextColor(
+                        when (resultSignal) {
+                            "BUY" -> green
+                            "SELL" -> red
+                            else -> yellow
+                        }
+                    )
+
+                    signalStatus.text = "● SIGNAL RECEIVED"
+                    signalStatus.setTextColor(green)
+
+                    strengthText.text =
+                        "Signal Strength: $resultStrength"
+
+                    signalMessage.text = resultMessage
+
+                } else {
+
+                    signalText.text = "NO SIGNAL"
+                    signalText.setTextColor(white)
+
+                    signalStatus.text = "● DATA UNAVAILABLE"
+                    signalStatus.setTextColor(yellow)
+
+                    strengthText.text =
+                        "Signal Strength: --"
+
+                    signalMessage.text = errorMessage
+                }
+            }
+        }
+    }
+
+    // BACKEND HEALTH
+
     private fun checkBackend() {
 
         thread {
 
             try {
 
-                val url = URL(
-                    "https://nifty-ai-pro-axk8.onrender.com/health"
-                )
+                val url = URL("$baseUrl/health")
 
                 val connection =
                     url.openConnection() as HttpURLConnection
