@@ -6,7 +6,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.graphics.Color
-import android.view.Gravity
+import android.view.View
 import android.widget.*
 import android.graphics.Typeface
 import org.json.JSONObject
@@ -17,9 +17,14 @@ class MainActivity : Activity() {
 
     private lateinit var status: TextView
     private lateinit var result: TextView
+    private lateinit var market: Spinner
+    private lateinit var timeframe: Spinner
+    private lateinit var button: Button
 
     private val baseUrl =
         "https://nifty-ai-pro-axk8.onrender.com"
+
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,7 +54,12 @@ class MainActivity : Activity() {
         status.setPadding(0, 30, 0, 20)
         layout.addView(status)
 
-        val market = Spinner(this)
+        val marketLabel = TextView(this)
+        marketLabel.text = "Select Market"
+        marketLabel.setTextColor(Color.WHITE)
+        layout.addView(marketLabel)
+
+        market = Spinner(this)
         val markets = arrayOf("NIFTY 50", "BANK NIFTY")
         market.adapter = ArrayAdapter(
             this,
@@ -58,7 +68,12 @@ class MainActivity : Activity() {
         )
         layout.addView(market)
 
-        val timeframe = Spinner(this)
+        val timeframeLabel = TextView(this)
+        timeframeLabel.text = "Select Timeframe"
+        timeframeLabel.setTextColor(Color.WHITE)
+        layout.addView(timeframeLabel)
+
+        timeframe = Spinner(this)
         val times = arrayOf("5 MIN", "15 MIN")
         timeframe.adapter = ArrayAdapter(
             this,
@@ -67,7 +82,7 @@ class MainActivity : Activity() {
         )
         layout.addView(timeframe)
 
-        val button = Button(this)
+        button = Button(this)
         button.text = "CHECK BACKEND"
         layout.addView(button)
 
@@ -85,7 +100,7 @@ class MainActivity : Activity() {
             Live Data: Not connected
         """.trimIndent()
 
-        result.textSize = 17f
+        result.textSize = 16f
         result.setTextColor(Color.WHITE)
         result.setPadding(0, 30, 0, 20)
         layout.addView(result)
@@ -107,53 +122,89 @@ class MainActivity : Activity() {
     }
 
     private fun checkBackend() {
+
         status.text = "Backend: Connecting..."
+        status.setTextColor(Color.YELLOW)
+        button.isEnabled = false
 
         Thread {
+            var connection: HttpURLConnection? = null
+
             try {
-                val connection =
-                    URL("$baseUrl/signals").openConnection()
-                        as HttpURLConnection
+                connection = URL("$baseUrl/signals")
+                    .openConnection() as HttpURLConnection
 
                 connection.requestMethod = "GET"
-                connection.connectTimeout = 15000
-                connection.readTimeout = 15000
+                connection.connectTimeout = 20000
+                connection.readTimeout = 20000
+                connection.setRequestProperty(
+                    "Accept",
+                    "application/json"
+                )
 
-                val response = connection.inputStream
-                    .bufferedReader().use { it.readText() }
+                val code = connection.responseCode
+
+                val responseStream = if (code in 200..299) {
+                    connection.inputStream
+                } else {
+                    connection.errorStream
+                }
+
+                val response = responseStream
+                    ?.bufferedReader()
+                    ?.use { it.readText() }
+                    ?: "Empty server response"
+
+                if (code !in 200..299) {
+                    throw Exception("HTTP $code: $response")
+                }
 
                 val data = JSONObject(response)
 
                 val message = """
                     MARKET ANALYSIS
 
-                    Markets: ${data.getJSONArray("markets")}
-                    Timeframes: ${data.getJSONArray("timeframes")}
+                    Markets: ${data.optJSONArray("markets")}
+                    Timeframes: ${data.optJSONArray("timeframes")}
 
                     Available Signals:
-                    ${data.getJSONArray("available_signals")}
+                    ${data.optJSONArray("available_signals")}
 
-                    Mode: ${data.getString("mode")}
-                    Live Data: ${data.getBoolean("live_data")}
+                    Mode: ${data.optString("mode", "Unknown")}
+                    Live Data: ${data.optBoolean("live_data", false)}
 
-                    ${data.getString("message")}
+                    ${data.optString("message", "Backend connected successfully")}
                 """.trimIndent()
 
-                Handler(Looper.getMainLooper()).post {
+                mainHandler.post {
                     status.text = "Backend: CONNECTED"
                     status.setTextColor(Color.GREEN)
                     result.text = message
+                    button.isEnabled = true
                 }
-
-                connection.disconnect()
 
             } catch (e: Exception) {
-                Handler(Looper.getMainLooper()).post {
-                    status.text = "Backend: Connection Failed"
+
+                mainHandler.post {
+                    status.text = "Backend: CONNECTION FAILED"
                     status.setTextColor(Color.RED)
-                    result.text = e.message ?: "Please try again"
+
+                    result.text = """
+                        CONNECTION ERROR
+
+                        ${e.message ?: "Unknown error"}
+
+                        Please check your internet
+                        and try again.
+                    """.trimIndent()
+
+                    button.isEnabled = true
                 }
+
+            } finally {
+                connection?.disconnect()
             }
+
         }.start()
     }
 }
