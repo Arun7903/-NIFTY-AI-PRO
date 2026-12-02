@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException
 app = FastAPI(
     title="NIFTY AI PRO",
     description="Read-only AI Market Data Assistant",
-    version="6.0.1"
+    version="6.0.2"
 )
 
 INSTRUMENTS = {
@@ -24,9 +24,7 @@ TIMEFRAMES = ["5 MIN", "15 MIN"]
 
 
 def clean_text(value):
-    """Remove invisible Unicode formatting characters."""
     value = unicodedata.normalize("NFKC", str(value))
-
     return "".join(
         char for char in value
         if unicodedata.category(char) != "Cf"
@@ -34,12 +32,13 @@ def clean_text(value):
 
 
 def fetch_upstox_quote(market):
-    token = os.getenv("UPSTOX_ACCESS_TOKEN")
+
+    token = os.getenv("UPSTOX_ACCESS_TOKEN", "").strip()
 
     if not token:
         raise HTTPException(
             status_code=503,
-            detail="UPSTOX_ACCESS_TOKEN is missing in Render Environment Variables."
+            detail="UPSTOX_ACCESS_TOKEN is missing in Render."
         )
 
     market_name = clean_text(market).upper()
@@ -67,41 +66,65 @@ def fetch_upstox_quote(market):
     )
 
     try:
-        with urlopen(request, timeout=15) as response:
-            result = json.loads(
-                response.read().decode("utf-8")
-            )
+        with urlopen(request, timeout=20) as response:
+            response_text = response.read().decode("utf-8")
+            result = json.loads(response_text)
 
     except HTTPError as error:
+
+        error_body = error.read().decode(
+            "utf-8", errors="replace"
+        )
+
+        try:
+            upstream_error = json.loads(error_body)
+        except Exception:
+            upstream_error = error_body[:1200]
+
         if error.code == 401:
-            message = "Upstox authentication failed. Check the access token."
+            message = "Authentication failed. Check access token."
         elif error.code == 403:
-            message = "Upstox permission denied. Check API permissions."
+            message = "Upstox permission denied."
         elif error.code == 429:
-            message = "Upstox rate limit reached. Try again later."
+            message = "Upstox rate limit reached."
         else:
-            message = "Upstox API returned HTTP " + str(error.code)
+            message = "Upstox API returned an HTTP error."
 
         raise HTTPException(
             status_code=502,
-            detail=message
+            detail={
+                "message": message,
+                "upstream_status": error.code,
+                "upstream_response": upstream_error
+            }
         )
 
-    except (URLError, TimeoutError):
+    except (URLError, TimeoutError, OSError) as error:
         raise HTTPException(
             status_code=502,
-            detail="Could not connect to Upstox."
+            detail={
+                "message": "Could not connect to Upstox.",
+                "error_type": type(error).__name__
+            }
         )
 
-    except Exception:
+    except (json.JSONDecodeError, ValueError):
         raise HTTPException(
             status_code=502,
-            detail="Could not read Upstox response."
+            detail="Invalid JSON response from Upstox."
+        )
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "message": "Unexpected Upstox response error.",
+                "error_type": type(error).__name__
+            }
         )
 
     data = result.get("data") or {}
 
-    # Upstox V3 uses NSE_INDEX:Nifty 50 style response keys.
     response_key = instrument_key.replace("|", ":")
 
     quote_data = data.get(response_key)
@@ -112,7 +135,10 @@ def fetch_upstox_quote(market):
     if not quote_data:
         raise HTTPException(
             status_code=502,
-            detail="Quote not found in Upstox response."
+            detail={
+                "message": "Quote not found.",
+                "upstox_response": result
+            }
         )
 
     ohlc = quote_data.get("ohlc") or {}
@@ -137,7 +163,7 @@ def fetch_upstox_quote(market):
 def home():
     return {
         "app": "NIFTY AI PRO",
-        "version": "6.0.1",
+        "version": "6.0.2",
         "status": "running"
     }
 
@@ -146,7 +172,7 @@ def home():
 def health():
     return {
         "status": "healthy",
-        "version": "6.0.1",
+        "version": "6.0.2",
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
 
@@ -165,11 +191,12 @@ def signals():
 
 @app.get("/market-data/{market}")
 def market_data(market: str):
+
     result = fetch_upstox_quote(market)
 
     return {
         "app": "NIFTY AI PRO",
-        "version": "6.0.1",
+        "version": "6.0.2",
         "status": "success",
         "data": result
     }
@@ -177,6 +204,7 @@ def market_data(market: str):
 
 @app.get("/signals/{market}/{timeframe}")
 def market_signal(market: str, timeframe: str):
+
     market_name = clean_text(market).upper()
     timeframe_name = clean_text(timeframe).upper()
 
