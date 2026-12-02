@@ -6,9 +6,10 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.graphics.Color
-import android.view.View
-import android.widget.*
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.widget.*
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -26,93 +27,180 @@ class MainActivity : Activity() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private val bg = Color.rgb(8, 15, 28)
+    private val card = Color.rgb(18, 30, 48)
+    private val blue = Color.rgb(22, 139, 255)
+    private val green = Color.rgb(0, 214, 143)
+    private val red = Color.rgb(255, 82, 104)
+    private val gray = Color.rgb(146, 155, 169)
+    private val white = Color.WHITE
+    private val muted = Color.rgb(156, 176, 200)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val layout = LinearLayout(this)
-        layout.orientation = LinearLayout.VERTICAL
-        layout.setPadding(24, 30, 24, 24)
-        layout.setBackgroundColor(Color.rgb(13, 25, 45))
+        val root = LinearLayout(this)
+        root.orientation = LinearLayout.VERTICAL
+        root.setPadding(20, 28, 20, 24)
+        root.setBackgroundColor(bg)
 
-        val title = TextView(this)
-        title.text = "NIFTY AI PRO"
-        title.textSize = 28f
-        title.setTextColor(Color.WHITE)
-        title.typeface = Typeface.DEFAULT_BOLD
-        layout.addView(title)
+        val scroll = ScrollView(this)
+        scroll.addView(root)
 
-        val subtitle = TextView(this)
-        subtitle.text = "Professional Technical Dashboard"
-        subtitle.textSize = 14f
-        subtitle.setTextColor(Color.LTGRAY)
-        layout.addView(subtitle)
+        val title = TextView(this).apply {
+            text = "NIFTY AI PRO"
+            textSize = 28f
+            setTextColor(white)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        root.addView(title)
 
-        status = TextView(this)
-        status.text = "Backend: Checking..."
-        status.textSize = 18f
-        status.setTextColor(Color.YELLOW)
-        status.setPadding(0, 30, 0, 20)
-        layout.addView(status)
+        val subtitle = TextView(this).apply {
+            text = "PROFESSIONAL AI MARKET INTELLIGENCE"
+            textSize = 11f
+            setTextColor(muted)
+            setPadding(0, 4, 0, 18)
+        }
+        root.addView(subtitle)
 
-        val marketLabel = TextView(this)
-        marketLabel.text = "Select Market"
-        marketLabel.setTextColor(Color.WHITE)
-        layout.addView(marketLabel)
+        status = TextView(this).apply {
+            text = "● BACKEND: CHECKING..."
+            textSize = 13f
+            setTextColor(Color.YELLOW)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        addCard(root, status)
+
+        addHeading(root, "MARKET SELECTION")
 
         market = Spinner(this)
-        val markets = arrayOf("NIFTY 50", "BANK NIFTY")
-        market.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            markets
-        )
-        layout.addView(market)
-
-        val timeframeLabel = TextView(this)
-        timeframeLabel.text = "Select Timeframe"
-        timeframeLabel.setTextColor(Color.WHITE)
-        layout.addView(timeframeLabel)
+        market.adapter = adapter(arrayOf("NIFTY 50", "BANK NIFTY"))
+        addCard(root, market)
 
         timeframe = Spinner(this)
-        val times = arrayOf("5 MIN", "15 MIN")
-        timeframe.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            times
-        )
-        layout.addView(timeframe)
+        timeframe.adapter = adapter(arrayOf("5 MIN", "15 MIN"))
+        addCard(root, timeframe)
 
-        button = Button(this)
-        button.text = "CHECK BACKEND"
-        layout.addView(button)
+        addHeading(root, "MARKET OVERVIEW")
 
-        result = TextView(this)
-        result.text = """
-            MARKET ANALYSIS
+        val marketBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(18, 18, 18, 18)
+            background = rounded(card, 18)
+        }
 
-            EMA 9: Awaiting data
-            EMA 21: Awaiting data
-            RSI 14: Awaiting data
+        val selectedMarket = TextView(this).apply {
+            text = "NIFTY 50"
+            textSize = 17f
+            setTextColor(white)
+            typeface = Typeface.DEFAULT_BOLD
+        }
 
-            Signal: Not available
+        val price = TextView(this).apply {
+            text = "— — —"
+            textSize = 30f
+            setTextColor(white)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, 12, 0, 4)
+        }
 
-            Mode: PAPER TRADING
-            Live Data: Not connected
-        """.trimIndent()
+        val liveNote = TextView(this).apply {
+            text = "LIVE DATA PENDING"
+            textSize = 11f
+            setTextColor(gray)
+        }
 
-        result.textSize = 16f
-        result.setTextColor(Color.WHITE)
-        result.setPadding(0, 30, 0, 20)
-        layout.addView(result)
+        marketBox.addView(selectedMarket)
+        marketBox.addView(price)
+        marketBox.addView(liveNote)
+        root.addView(marketBox)
 
-        val note = TextView(this)
-        note.text =
-            "Educational analysis only. No real orders are placed."
-        note.textSize = 12f
-        note.setTextColor(Color.LTGRAY)
-        layout.addView(note)
+        market.onItemSelectedListener =
+            object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(
+                    parent: android.widget.AdapterView<*>?,
+                    view: android.view.View?,
+                    position: Int,
+                    id: Long
+                ) {
+                    selectedMarket.text = market.selectedItem.toString()
+                }
 
-        setContentView(layout)
+                override fun onNothingSelected(
+                    parent: android.widget.AdapterView<*>?
+                ) {}
+            }
+
+        addHeading(root, "AI SIGNAL")
+
+        val signalBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(20, 20, 20, 20)
+            background = rounded(card, 18)
+        }
+
+        val signal = TextView(this).apply {
+            text = "HOLD"
+            textSize = 26f
+            typeface = Typeface.DEFAULT_BOLD
+            setTextColor(gray)
+        }
+
+        val signalNote = TextView(this).apply {
+            text = "Awaiting verified market data"
+            textSize = 12f
+            setTextColor(muted)
+            setPadding(0, 6, 0, 0)
+        }
+
+        signalBox.addView(signal)
+        signalBox.addView(signalNote)
+        root.addView(signalBox)
+
+        addHeading(root, "TECHNICAL INDICATORS")
+
+        val indicatorBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 12, 16, 12)
+            background = rounded(card, 18)
+        }
+
+        result = TextView(this).apply {
+            textSize = 14f
+            setTextColor(white)
+            text = """
+                RSI (14)                 --
+                EMA (9)                  --
+                EMA (21)                 --
+                Market Trend             --
+            """.trimIndent()
+            setLineSpacing(10f, 1f)
+        }
+
+        indicatorBox.addView(result)
+        root.addView(indicatorBox)
+
+        addHeading(root, "BACKEND CONNECTION")
+
+        button = Button(this).apply {
+            text = "CHECK BACKEND"
+            setTextColor(white)
+            background = rounded(blue, 14)
+        }
+
+        root.addView(button)
+
+        val note = TextView(this).apply {
+            text = "Educational analysis only. Paper analysis mode. No real orders are placed."
+            textSize = 11f
+            setTextColor(muted)
+            setPadding(4, 18, 4, 12)
+            gravity = Gravity.CENTER
+        }
+        root.addView(note)
+
+        setContentView(scroll)
 
         button.setOnClickListener {
             checkBackend()
@@ -121,9 +209,50 @@ class MainActivity : Activity() {
         checkBackend()
     }
 
+    private fun adapter(items: Array<String>): ArrayAdapter<String> {
+        return ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            items
+        )
+    }
+
+    private fun addHeading(root: LinearLayout, text: String) {
+        val heading = TextView(this).apply {
+            this.text = text
+            textSize = 14f
+            setTextColor(blue)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(2, 22, 2, 10)
+        }
+        root.addView(heading)
+    }
+
+    private fun addCard(root: LinearLayout, view: android.view.View) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(14, 12, 14, 12)
+            background = rounded(card, 14)
+        }
+        box.addView(view)
+        val params = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        )
+        params.bottomMargin = 10
+        root.addView(box, params)
+    }
+
+    private fun rounded(color: Int, radius: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = radius.toFloat()
+        }
+    }
+
     private fun checkBackend() {
 
-        status.text = "Backend: Connecting..."
+        status.text = "● BACKEND: CONNECTING..."
         status.setTextColor(Color.YELLOW)
         button.isEnabled = false
 
@@ -144,13 +273,13 @@ class MainActivity : Activity() {
 
                 val code = connection.responseCode
 
-                val responseStream = if (code in 200..299) {
+                val stream = if (code in 200..299) {
                     connection.inputStream
                 } else {
                     connection.errorStream
                 }
 
-                val response = responseStream
+                val response = stream
                     ?.bufferedReader()
                     ?.use { it.readText() }
                     ?: "Empty server response"
@@ -162,23 +291,26 @@ class MainActivity : Activity() {
                 val data = JSONObject(response)
 
                 val message = """
-                    MARKET ANALYSIS
+                    RSI (14)                 --
+                    EMA (9)                  --
+                    EMA (21)                 --
+                    Market Trend             --
 
-                    Markets: ${data.optJSONArray("markets")}
-                    Timeframes: ${data.optJSONArray("timeframes")}
+                    Backend Markets:
+                    ${data.optJSONArray("markets")}
 
-                    Available Signals:
-                    ${data.optJSONArray("available_signals")}
+                    Timeframes:
+                    ${data.optJSONArray("timeframes")}
 
                     Mode: ${data.optString("mode", "Unknown")}
                     Live Data: ${data.optBoolean("live_data", false)}
 
-                    ${data.optString("message", "Backend connected successfully")}
+                    ${data.optString("message", "Backend connected")}
                 """.trimIndent()
 
                 mainHandler.post {
-                    status.text = "Backend: CONNECTED"
-                    status.setTextColor(Color.GREEN)
+                    status.text = "● BACKEND: CONNECTED"
+                    status.setTextColor(green)
                     result.text = message
                     button.isEnabled = true
                 }
@@ -186,17 +318,11 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
 
                 mainHandler.post {
-                    status.text = "Backend: CONNECTION FAILED"
-                    status.setTextColor(Color.RED)
+                    status.text = "● BACKEND: CONNECTION FAILED"
+                    status.setTextColor(red)
 
-                    result.text = """
-                        CONNECTION ERROR
-
-                        ${e.message ?: "Unknown error"}
-
-                        Please check your internet
-                        and try again.
-                    """.trimIndent()
+                    result.text =
+                        "Connection error:\n${e.message ?: "Unknown error"}"
 
                     button.isEnabled = true
                 }
