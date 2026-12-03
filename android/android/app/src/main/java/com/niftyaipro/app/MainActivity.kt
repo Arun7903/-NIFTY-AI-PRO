@@ -41,6 +41,7 @@ class MainActivity : Activity() {
     private lateinit var signalStatus: TextView
     private lateinit var refreshButton: TextView
     private lateinit var timeframeRow: LinearLayout
+    private lateinit var indicatorStatusText: TextView
 
     private val categoryBoxes =
         mutableMapOf<String, LinearLayout>()
@@ -68,6 +69,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         showDashboard()
         checkBackend()
+        checkIndicatorConfig()
     }
 
     private fun rounded(
@@ -154,7 +156,7 @@ class MainActivity : Activity() {
         )
         mainLayout.addView(statusText)
 
-        // CATEGORY SECTION
+        // CATEGORY
 
         addHeading("SELECT MARKET CATEGORY")
 
@@ -191,7 +193,6 @@ class MainActivity : Activity() {
             label.gravity = Gravity.CENTER
             label.includeFontPadding = false
             label.isSingleLine = true
-            label.setPadding(dp(2), 0, dp(2), 0)
 
             box.addView(
                 icon,
@@ -218,10 +219,8 @@ class MainActivity : Activity() {
             }
 
             val params = LinearLayout.LayoutParams(
-                dp(112),
-                dp(112)
+                dp(112), dp(112)
             )
-
             params.setMargins(dp(4), dp(2), dp(4), dp(2))
             categoryRow.addView(box, params)
         }
@@ -231,7 +230,7 @@ class MainActivity : Activity() {
 
         updateCategoryAppearance()
 
-        // MARKET SECTION
+        // MARKET
 
         addHeading("CHOOSE MARKET")
 
@@ -251,20 +250,20 @@ class MainActivity : Activity() {
         )
         mainLayout.addView(selectedMarketText)
 
-        // SIGNAL SECTION
+        // SIGNAL
 
-        addHeading("AI TRADING SIGNAL")
+        addHeading("PAPER ANALYSIS SIGNAL")
 
         val signalCard = makeCard()
 
         signalStatus = text(
-            "● WAITING FOR SIGNAL", 12f, yellow, true
+            "● WAITING FOR DATA", 12f, yellow, true
         )
         signalCard.addView(signalStatus)
 
         addSpace(signalCard, 10)
 
-        signalText = text("NO SIGNAL", 25f, white, true)
+        signalText = text("HOLD", 25f, yellow, true)
         signalText.gravity = Gravity.CENTER
         signalCard.addView(signalText)
 
@@ -309,14 +308,14 @@ class MainActivity : Activity() {
         addSpace(signalCard, 10)
 
         signalMessage = text(
-            "Live signal data will appear when supported by backend.",
+            "Paper analysis only. Historical candle data is required.",
             12f, muted
         )
         signalCard.addView(signalMessage)
 
         addSpace(signalCard, 12)
 
-        refreshButton = button("REFRESH SIGNAL")
+        refreshButton = button("REFRESH ANALYSIS")
 
         refreshButton.setOnClickListener {
             fetchSignal()
@@ -342,10 +341,10 @@ class MainActivity : Activity() {
             "Market: $market\n\n" +
             "Timeframe: $timeframe\n" +
             "Price: Waiting for data\n" +
-            "RSI: --\n" +
+            "RSI 14: --\n" +
             "EMA 9 / 21: --\n" +
             "MACD: --",
-            15f, white
+            14f, white
         )
 
         overviewCard.addView(overviewText)
@@ -381,6 +380,85 @@ class MainActivity : Activity() {
         mainLayout.addView(timeframeRow)
         updateTimeframeAppearance()
 
+        // NEW INDICATORS DASHBOARD
+
+        addHeading("TECHNICAL INDICATORS")
+
+        val indicatorCard = makeCard()
+
+        indicatorStatusText = text(
+            "● CHECKING INDICATOR CONFIGURATION",
+            12f, yellow, true
+        )
+        indicatorCard.addView(indicatorStatusText)
+
+        addSpace(indicatorCard, 12)
+
+        addIndicatorGroup(
+            indicatorCard,
+            "MOVING AVERAGES",
+            "SMA 20",
+            "SMA 50",
+            "EMA 9",
+            "EMA 21",
+            "EMA 50",
+            "EMA 200"
+        )
+
+        addIndicatorGroup(
+            indicatorCard,
+            "MOMENTUM INDICATORS",
+            "RSI 14",
+            "MACD 12 / 26 / 9"
+        )
+
+        addIndicatorGroup(
+            indicatorCard,
+            "VOLATILITY INDICATORS",
+            "Bollinger Bands 20 / 2"
+        )
+
+        addIndicatorGroup(
+            indicatorCard,
+            "VOLUME ANALYSIS",
+            "VWAP"
+        )
+
+        addIndicatorGroup(
+            indicatorCard,
+            "PRICE LEVEL ANALYSIS",
+            "Support",
+            "Resistance"
+        )
+
+        addIndicatorGroup(
+            indicatorCard,
+            "CANDLESTICK PATTERNS",
+            "Doji",
+            "Hammer",
+            "Bullish Engulfing",
+            "Bearish Engulfing"
+        )
+
+        addIndicatorGroup(
+            indicatorCard,
+            "BREAKOUT ANALYSIS",
+            "Breakout",
+            "Breakdown"
+        )
+
+        addSpace(indicatorCard, 10)
+
+        indicatorCard.addView(
+            text(
+                "Indicator values will appear after verified " +
+                "historical candle data becomes available.",
+                12f, muted
+            )
+        )
+
+        mainLayout.addView(indicatorCard)
+
         // CHART
 
         addHeading("CHART ANALYSIS")
@@ -404,9 +482,9 @@ class MainActivity : Activity() {
 
         chartCard.addView(
             text(
-                "Support: --\n" +
-                "Resistance: --\n" +
-                "Pattern: Awaiting market data\n\n" +
+                "Support: Waiting for data\n" +
+                "Resistance: Waiting for data\n" +
+                "Pattern: Waiting for candles\n\n" +
                 "Sample preview - not live market data.",
                 13f, muted
             )
@@ -457,6 +535,62 @@ class MainActivity : Activity() {
         )
 
         showMarketOptions()
+    }
+
+    // INDICATOR GROUP UI
+
+    private fun addIndicatorGroup(
+        parent: LinearLayout,
+        heading: String,
+        vararg names: String
+    ) {
+
+        parent.addView(
+            text(heading, 13f, green, true)
+        )
+
+        addSpace(parent, 5)
+
+        names.forEach { name ->
+
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(8), dp(9), dp(8), dp(9))
+                background = rounded(
+                    Color.rgb(24, 39, 65),
+                    10f
+                )
+            }
+
+            val nameText = text(
+                name, 13f, white, true
+            )
+
+            val valueText = text(
+                "WAITING FOR DATA",
+                10f, yellow, true
+            )
+            valueText.gravity = Gravity.END
+
+            row.addView(
+                nameText,
+                LinearLayout.LayoutParams(0, dp(32), 1f)
+            )
+
+            row.addView(
+                valueText,
+                LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    dp(32)
+                )
+            )
+
+            parent.addView(row)
+            addSpace(parent, 5)
+        }
+
+        addSpace(parent, 7)
     }
 
     // CATEGORY
@@ -562,7 +696,7 @@ class MainActivity : Activity() {
             "Market: $market\n" +
             "Timeframe: $timeframe\n\n" +
             "Price: Waiting for data\n" +
-            "RSI: --\n" +
+            "RSI 14: --\n" +
             "EMA 9 / 21: --\n" +
             "MACD: --"
     }
@@ -571,16 +705,16 @@ class MainActivity : Activity() {
 
     private fun resetSignal() {
 
-        signalText.text = "NO SIGNAL"
-        signalText.setTextColor(white)
+        signalText.text = "HOLD"
+        signalText.setTextColor(yellow)
 
-        signalStatus.text = "● WAITING FOR SIGNAL"
+        signalStatus.text = "● WAITING FOR DATA"
         signalStatus.setTextColor(yellow)
 
         strengthText.text = "Signal Strength: --"
 
         signalMessage.text =
-            "Press REFRESH SIGNAL to request backend data."
+            "Historical candle data is required for analysis."
     }
 
     // FETCH SIGNAL
@@ -588,6 +722,13 @@ class MainActivity : Activity() {
     private fun fetchSignal() {
 
         if (signalLoading) return
+
+        if (market !in listOf("NIFTY 50", "BANK NIFTY")) {
+            signalText.text = "HOLD"
+            signalMessage.text =
+                "Backend currently supports NIFTY 50 and BANK NIFTY only."
+            return
+        }
 
         signalLoading = true
 
@@ -639,20 +780,16 @@ class MainActivity : Activity() {
                 if (code in 200..299) {
 
                     val json = JSONObject(body)
-                    val data = json.optJSONObject("data") ?: json
 
                     resultSignal =
-                        data.optString("signal",
-                        data.optString("recommendation",
-                        data.optString("action", "")))
+                        json.optString("signal", "HOLD")
                             .uppercase()
 
                     resultStrength =
-                        data.optString("strength",
-                        data.optString("confidence", "--"))
+                        json.optString("strength", "--")
 
                     resultMessage =
-                        data.optString(
+                        json.optString(
                             "message",
                             "Backend response received."
                         )
@@ -677,7 +814,7 @@ class MainActivity : Activity() {
             runOnUiThread {
 
                 signalLoading = false
-                refreshButton.text = "REFRESH SIGNAL"
+                refreshButton.text = "REFRESH ANALYSIS"
 
                 if (market != requestedMarket ||
                     timeframe != requestedTimeframe) {
@@ -696,7 +833,7 @@ class MainActivity : Activity() {
                         }
                     )
 
-                    signalStatus.text = "● SIGNAL RECEIVED"
+                    signalStatus.text = "● BACKEND RESPONSE RECEIVED"
                     signalStatus.setTextColor(green)
 
                     strengthText.text =
@@ -706,8 +843,8 @@ class MainActivity : Activity() {
 
                 } else {
 
-                    signalText.text = "NO SIGNAL"
-                    signalText.setTextColor(white)
+                    signalText.text = "HOLD"
+                    signalText.setTextColor(yellow)
 
                     signalStatus.text = "● DATA UNAVAILABLE"
                     signalStatus.setTextColor(yellow)
@@ -715,6 +852,61 @@ class MainActivity : Activity() {
                     strengthText.text = "Signal Strength: --"
                     signalMessage.text = errorMessage
                 }
+            }
+        }
+    }
+
+    // INDICATOR CONFIGURATION CHECK
+
+    private fun checkIndicatorConfig() {
+
+        thread {
+
+            var success = false
+
+            try {
+
+                val url = URL("$baseUrl/indicators")
+
+                val connection =
+                    url.openConnection() as HttpURLConnection
+
+                connection.connectTimeout = 10000
+                connection.readTimeout = 10000
+                connection.requestMethod = "GET"
+
+                val code = connection.responseCode
+
+                if (code in 200..299) {
+                    val body = connection.inputStream
+                        .bufferedReader()
+                        .use { it.readText() }
+
+                    val json = JSONObject(body)
+
+                    success =
+                        json.optString("engine") ==
+                        "MULTI_INDICATOR_ANALYSIS"
+                }
+
+                connection.disconnect()
+
+            } catch (e: Exception) {
+                success = false
+            }
+
+            runOnUiThread {
+
+                indicatorStatusText.text =
+                    if (success) {
+                        "● INDICATOR CONFIGURATION CONNECTED"
+                    } else {
+                        "● CONFIGURATION CHECK FAILED"
+                    }
+
+                indicatorStatusText.setTextColor(
+                    if (success) green else yellow
+                )
             }
         }
     }
