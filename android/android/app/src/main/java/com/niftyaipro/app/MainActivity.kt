@@ -3,6 +3,8 @@ package com.niftyaipro.app
 
 import android.app.Activity
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -13,6 +15,7 @@ import android.net.Uri
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
@@ -43,6 +46,10 @@ class MainActivity : Activity() {
     private lateinit var timeframeRow: LinearLayout
     private lateinit var indicatorStatusText: TextView
 
+    private lateinit var livePriceText: TextView
+    private lateinit var liveQuoteStatus: TextView
+    private lateinit var liveQuoteDetails: TextView
+
     private val categoryBoxes =
         mutableMapOf<String, LinearLayout>()
 
@@ -50,6 +57,16 @@ class MainActivity : Activity() {
     private var market = "NIFTY 50"
     private var timeframe = "5 MIN"
     private var signalLoading = false
+    private var quoteLoading = false
+
+    private val quoteHandler = Handler(Looper.getMainLooper())
+
+    private val quoteRefreshRunnable = object : Runnable {
+        override fun run() {
+            fetchMarketData()
+            quoteHandler.postDelayed(this, 30000)
+        }
+    }
 
     private val markets = mapOf(
         "INDEX" to listOf("NIFTY 50", "BANK NIFTY"),
@@ -67,9 +84,18 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         showDashboard()
         checkBackend()
         checkIndicatorConfig()
+
+        fetchMarketData()
+        quoteHandler.postDelayed(quoteRefreshRunnable, 30000)
+    }
+
+    override fun onDestroy() {
+        quoteHandler.removeCallbacks(quoteRefreshRunnable)
+        super.onDestroy()
     }
 
     private fun rounded(
@@ -250,6 +276,51 @@ class MainActivity : Activity() {
         )
         mainLayout.addView(selectedMarketText)
 
+        // LIVE MARKET PRICE
+
+        addHeading("LIVE MARKET PRICE")
+
+        val liveCard = makeCard()
+
+        liveQuoteStatus = text(
+            "● CONNECTING TO UPSTOX",
+            12f, yellow, true
+        )
+        liveCard.addView(liveQuoteStatus)
+
+        addSpace(liveCard, 8)
+
+        livePriceText = text(
+            "₹ --",
+            30f, green, true
+        )
+        liveCard.addView(livePriceText)
+
+        addSpace(liveCard, 8)
+
+        liveQuoteDetails = text(
+            "Open: --\nHigh: --\nLow: --\nChange: --\nUpdated: --",
+            13f, white
+        )
+        liveCard.addView(liveQuoteDetails)
+
+        addSpace(liveCard, 10)
+
+        val liveRefreshButton = button("REFRESH LIVE PRICE")
+        liveRefreshButton.setOnClickListener {
+            fetchMarketData()
+        }
+
+        liveCard.addView(
+            liveRefreshButton,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(44)
+            )
+        )
+
+        mainLayout.addView(liveCard)
+
         // SIGNAL
 
         addHeading("PAPER ANALYSIS SIGNAL")
@@ -319,6 +390,7 @@ class MainActivity : Activity() {
 
         refreshButton.setOnClickListener {
             fetchSignal()
+            fetchMarketData()
         }
 
         signalCard.addView(
@@ -380,7 +452,7 @@ class MainActivity : Activity() {
         mainLayout.addView(timeframeRow)
         updateTimeframeAppearance()
 
-        // NEW INDICATORS DASHBOARD
+        // TECHNICAL INDICATORS
 
         addHeading("TECHNICAL INDICATORS")
 
@@ -606,6 +678,7 @@ class MainActivity : Activity() {
         showMarketOptions()
         updateOverview()
         resetSignal()
+        fetchMarketData()
     }
 
     private fun updateCategoryAppearance() {
@@ -671,6 +744,7 @@ class MainActivity : Activity() {
                 showMarketOptions()
                 updateOverview()
                 resetSignal()
+                fetchMarketData()
             }
 
             val params = LinearLayout.LayoutParams(
@@ -695,10 +769,146 @@ class MainActivity : Activity() {
         overviewText.text =
             "Market: $market\n" +
             "Timeframe: $timeframe\n\n" +
-            "Price: Waiting for data\n" +
+            "Price: See Live Market Price card above\n" +
             "RSI 14: --\n" +
             "EMA 9 / 21: --\n" +
             "MACD: --"
+    }
+
+    // FETCH LIVE MARKET DATA
+
+    private fun fetchMarketData() {
+
+        if (quoteLoading) return
+
+        val requestedMarket = market
+
+        if (requestedMarket !in listOf("NIFTY 50", "BANK NIFTY")) {
+            liveQuoteStatus.text = "● MARKET NOT SUPPORTED"
+            liveQuoteStatus.setTextColor(yellow)
+            livePriceText.text = "₹ --"
+            liveQuoteDetails.text =
+                "Live data is currently available for NIFTY 50 and BANK NIFTY."
+            return
+        }
+
+        quoteLoading = true
+
+        runOnUiThread {
+            liveQuoteStatus.text = "● FETCHING LIVE DATA..."
+            liveQuoteStatus.setTextColor(yellow)
+        }
+
+        thread {
+
+            var price = 0.0
+            var open = 0.0
+            var high = 0.0
+            var low = 0.0
+            var change = 0.0
+            var timestamp = "--"
+            var live = false
+            var errorMessage = ""
+
+            try {
+
+                val url = URL(
+                    "$baseUrl/market-data/${Uri.encode(requestedMarket)}"
+                )
+
+                val connection =
+                    url.openConnection() as HttpURLConnection
+
+                connection.connectTimeout = 15000
+                connection.readTimeout = 15000
+                connection.requestMethod = "GET"
+
+                val code = connection.responseCode
+
+                val stream = if (code in 200..299) {
+                    connection.inputStream
+                } else {
+                    connection.errorStream
+                }
+
+                val body = stream?.bufferedReader()?.use {
+                    it.readText()
+                } ?: ""
+
+                connection.disconnect()
+
+                if (code !in 200..299) {
+                    throw Exception("Backend HTTP error: $code")
+                }
+
+                val json = JSONObject(body)
+
+                if (json.optString("status") != "success") {
+                    throw Exception(
+                        json.optString("message", "Market data unavailable")
+                    )
+                }
+
+                val data = json.getJSONObject("data")
+
+                price = data.optDouble("last_price", 0.0)
+                open = data.optDouble("open", 0.0)
+                high = data.optDouble("high", 0.0)
+                low = data.optDouble("low", 0.0)
+                change = data.optDouble("net_change", 0.0)
+                timestamp = data.optString("timestamp", "--")
+                live = data.optBoolean("live_data", false)
+
+                if (price <= 0.0) {
+                    throw Exception("Invalid market price received")
+                }
+
+            } catch (e: Exception) {
+                errorMessage =
+                    e.message ?: "Unable to fetch market data"
+            }
+
+            runOnUiThread {
+
+                quoteLoading = false
+
+                if (market != requestedMarket) {
+                    return@runOnUiThread
+                }
+
+                if (errorMessage.isEmpty()) {
+
+                    liveQuoteStatus.text =
+                        if (live) "● UPSTOX LIVE DATA CONNECTED"
+                        else "● DATA RECEIVED"
+
+                    liveQuoteStatus.setTextColor(
+                        if (live) green else yellow
+                    )
+
+                    livePriceText.text =
+                        "₹ ${String.format(Locale.US, "%.2f", price)}"
+
+                    livePriceText.setTextColor(
+                        if (change >= 0) green else red
+                    )
+
+                    liveQuoteDetails.text =
+                        "Open: ₹ ${String.format(Locale.US, "%.2f", open)}\n" +
+                        "High: ₹ ${String.format(Locale.US, "%.2f", high)}\n" +
+                        "Low: ₹ ${String.format(Locale.US, "%.2f", low)}\n" +
+                        "Change: ${String.format(Locale.US, "%.2f", change)}\n" +
+                        "Updated: $timestamp"
+
+                } else {
+
+                    liveQuoteStatus.text = "● LIVE DATA ERROR"
+                    liveQuoteStatus.setTextColor(red)
+
+                    liveQuoteDetails.text = errorMessage
+                }
+            }
+        }
     }
 
     // SIGNAL RESET
