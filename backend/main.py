@@ -20,7 +20,7 @@ logger = logging.getLogger("nifty-ai-pro")
 app = FastAPI(
     title="NIFTY AI PRO",
     description="AI Market Data and Paper Analysis Assistant",
-    version="8.0.0"
+    version="8.0.1"
 )
 
 INSTRUMENTS = {
@@ -44,18 +44,14 @@ INDICATOR_CONFIG = {
         "standard_deviations": 2
     },
     "VWAP": True,
-    "SUPPORT_RESISTANCE": {
-        "lookback": 20
-    },
+    "SUPPORT_RESISTANCE": {"lookback": 20},
     "CANDLESTICK_PATTERNS": [
         "DOJI",
         "HAMMER",
         "BULLISH_ENGULFING",
         "BEARISH_ENGULFING"
     ],
-    "BREAKOUT_BREAKDOWN": {
-        "lookback": 20
-    }
+    "BREAKOUT_BREAKDOWN": {"lookback": 20}
 }
 
 
@@ -206,7 +202,8 @@ def fetch_upstox_quote(market):
         api_url,
         headers={
             "Accept": "application/json",
-            "Authorization": "Bearer " + token
+            "Authorization": "Bearer " + token,
+            "User-Agent": "NIFTY-AI-PRO/8.0.1"
         },
         method="GET"
     )
@@ -549,7 +546,7 @@ def calculate_all_indicators(candles):
 def home():
     return {
         "app": "NIFTY AI PRO",
-        "version": "8.0.0",
+        "version": "8.0.1",
         "status": "running"
     }
 
@@ -558,7 +555,7 @@ def home():
 def health():
     return {
         "status": "healthy",
-        "version": "8.0.0",
+        "version": "8.0.1",
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
 
@@ -609,7 +606,7 @@ def market_data(market: str):
 
     return {
         "app": "NIFTY AI PRO",
-        "version": "8.0.0",
+        "version": "8.0.1",
         "status": "success",
         "data": result
     }
@@ -793,7 +790,7 @@ def indicator_calculation(request: CandleRequest):
             detail=str(error)
         )
 
-    except Exception as error:
+    except Exception:
         logger.exception("Indicator calculation failed.")
         raise HTTPException(
             status_code=500,
