@@ -4,24 +4,30 @@ import json
 import logging
 import unicodedata
 import math
-from datetime import datetime, timezone
+
+from datetime import datetime, timezone, timedelta
+from zoneinfo import ZoneInfo
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 from typing import List, Optional
 
 import psycopg
+
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
+
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("nifty-ai-pro")
 
+
 app = FastAPI(
     title="NIFTY AI PRO",
-    description="AI Market Data and Paper Analysis Assistant",
-    version="8.0.1"
+    description="AI Market Data, Historical Candles and Paper Analysis Assistant",
+    version="8.1.0"
 )
+
 
 INSTRUMENTS = {
     "NIFTY 50": "NSE_INDEX|Nifty 50",
@@ -29,6 +35,7 @@ INSTRUMENTS = {
 }
 
 TIMEFRAMES = ["5 MIN", "15 MIN"]
+
 
 INDICATOR_CONFIG = {
     "SMA": [20, 50],
@@ -58,6 +65,7 @@ INDICATOR_CONFIG = {
 # ---------------- DATABASE ----------------
 
 def get_db_connection():
+
     database_url = os.getenv("DATABASE_URL", "").strip()
 
     if not database_url:
@@ -73,9 +81,11 @@ def get_db_connection():
 
 
 def initialize_database():
+
     try:
         with get_db_connection() as conn:
             with conn.cursor() as cur:
+
                 cur.execute("""
                     CREATE TABLE IF NOT EXISTS ai_signal_history (
                         id BIGSERIAL PRIMARY KEY,
@@ -91,6 +101,7 @@ def initialize_database():
                         source VARCHAR(30) DEFAULT 'AI'
                     )
                 """)
+
         logger.info("Database initialized.")
 
     except Exception:
@@ -105,7 +116,9 @@ def startup_event():
 # ---------------- COMMON ----------------
 
 def clean_text(value):
+
     value = unicodedata.normalize("NFKC", str(value))
+
     return "".join(
         char for char in value
         if unicodedata.category(char) != "Cf"
@@ -113,6 +126,7 @@ def clean_text(value):
 
 
 def validate_market_timeframe(market, timeframe):
+
     market = clean_text(market).upper()
     timeframe = clean_text(timeframe).upper()
 
@@ -131,6 +145,25 @@ def validate_market_timeframe(market, timeframe):
     return market, timeframe
 
 
+# ---------------- CANDLE MODELS ----------------
+
+class Candle(BaseModel):
+
+    timestamp: Optional[str] = None
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: float = 0
+
+
+class CandleRequest(BaseModel):
+
+    market: str
+    timeframe: str
+    candles: List[Candle] = Field(default_factory=list)
+
+
 # ---------------- SAVE SIGNAL ----------------
 
 def save_ai_signal(
@@ -143,6 +176,7 @@ def save_ai_signal(
     stop_loss=None,
     current_price=None
 ):
+
     market, timeframe = validate_market_timeframe(
         market, timeframe
     )
@@ -154,6 +188,7 @@ def save_ai_signal(
 
     with get_db_connection() as conn:
         with conn.cursor() as cur:
+
             cur.execute("""
                 INSERT INTO ai_signal_history (
                     market, timeframe, signal_type,
@@ -163,17 +198,22 @@ def save_ai_signal(
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'AI')
                 RETURNING id
             """, (
-                market, timeframe, signal_type,
-                entry_price, target_1, target_2,
-                stop_loss, current_price
+                market,
+                timeframe,
+                signal_type,
+                entry_price,
+                target_1,
+                target_2,
+                stop_loss,
+                current_price
             ))
 
             return cur.fetchone()[0]
 
 
-# ---------------- UPSTOX QUOTE ----------------
+# ---------------- UPSTOX API HEADERS ----------------
 
-def fetch_upstox_quote(market):
+def upstox_headers():
 
     token = os.getenv("UPSTOX_ACCESS_TOKEN", "").strip()
 
@@ -183,40 +223,36 @@ def fetch_upstox_quote(market):
             detail="UPSTOX_ACCESS_TOKEN is missing in Render."
         )
 
-    market_name = clean_text(market).upper()
+    return {
+        "Accept": "application/json",
+        "Authorization": "Bearer " + token,
+        "User-Agent": "NIFTY-AI-PRO/8.1.0"
+    }
 
-    if market_name not in INSTRUMENTS:
-        raise HTTPException(
-            status_code=400,
-            detail="Unsupported market."
-        )
 
-    instrument_key = INSTRUMENTS[market_name]
+# ---------------- COMMON UPSTOX REQUEST ----------------
 
-    api_url = (
-        "https://api.upstox.com/v3/market-quote/quotes"
-        "?instrument_key=" + quote(instrument_key, safe="")
-    )
+def upstox_get(api_url):
 
     request = Request(
         api_url,
-        headers={
-            "Accept": "application/json",
-            "Authorization": "Bearer " + token,
-            "User-Agent": "NIFTY-AI-PRO/8.0.1"
-        },
+        headers=upstox_headers(),
         method="GET"
     )
 
     try:
-        with urlopen(request, timeout=20) as response:
-            result = json.loads(
+
+        with urlopen(request, timeout=25) as response:
+
+            return json.loads(
                 response.read().decode("utf-8")
             )
 
     except HTTPError as error:
+
         error_body = error.read().decode(
-            "utf-8", errors="replace"
+            "utf-8",
+            errors="replace"
         )
 
         try:
@@ -225,7 +261,7 @@ def fetch_upstox_quote(market):
             upstream_error = error_body[:1200]
 
         if error.code == 401:
-            message = "Authentication failed."
+            message = "Upstox authentication failed. Check access token."
         elif error.code == 403:
             message = "Upstox security provider denied access."
         elif error.code == 429:
@@ -243,6 +279,7 @@ def fetch_upstox_quote(market):
         )
 
     except (URLError, TimeoutError, OSError) as error:
+
         raise HTTPException(
             status_code=502,
             detail={
@@ -252,13 +289,38 @@ def fetch_upstox_quote(market):
         )
 
     except (json.JSONDecodeError, ValueError):
+
         raise HTTPException(
             status_code=502,
             detail="Invalid JSON response from Upstox."
         )
 
+
+# ---------------- UPSTOX LIVE QUOTE ----------------
+
+def fetch_upstox_quote(market):
+
+    market_name = clean_text(market).upper()
+
+    if market_name not in INSTRUMENTS:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported market."
+        )
+
+    instrument_key = INSTRUMENTS[market_name]
+
+    api_url = (
+        "https://api.upstox.com/v3/market-quote/quotes"
+        "?instrument_key=" + quote(instrument_key, safe="")
+    )
+
+    result = upstox_get(api_url)
+
     data = result.get("data") or {}
+
     response_key = instrument_key.replace("|", ":")
+
     quote_data = data.get(response_key)
 
     if not quote_data and len(data) == 1:
@@ -288,26 +350,110 @@ def fetch_upstox_quote(market):
     }
 
 
-# ---------------- CANDLE INPUT MODEL ----------------
+# ---------------- UPSTOX HISTORICAL CANDLES V3 ----------------
 
-class Candle(BaseModel):
-    timestamp: Optional[str] = None
-    open: float
-    high: float
-    low: float
-    close: float
-    volume: float = 0
+def fetch_upstox_candles(market, timeframe):
 
+    market, timeframe = validate_market_timeframe(
+        market,
+        timeframe
+    )
 
-class CandleRequest(BaseModel):
-    market: str
-    timeframe: str
-    candles: List[Candle] = Field(default_factory=list)
+    instrument_key = INSTRUMENTS[market]
+
+    interval = "5" if timeframe == "5 MIN" else "15"
+
+    today = datetime.now(
+        ZoneInfo("Asia/Kolkata")
+    ).date()
+
+    from_date = today - timedelta(days=29)
+    to_date = today
+
+    encoded_key = quote(instrument_key, safe="")
+
+    historical_url = (
+        "https://api.upstox.com/v3/historical-candle/"
+        + encoded_key
+        + "/minutes/"
+        + interval
+        + "/"
+        + to_date.isoformat()
+        + "/"
+        + from_date.isoformat()
+    )
+
+    intraday_url = (
+        "https://api.upstox.com/v3/historical-candle/intraday/"
+        + encoded_key
+        + "/minutes/"
+        + interval
+    )
+
+    historical_result = upstox_get(historical_url)
+
+    intraday_result = upstox_get(intraday_url)
+
+    merged = {}
+
+    for response_data in [
+        historical_result,
+        intraday_result
+    ]:
+
+        candle_rows = (
+            response_data.get("data", {}).get("candles", [])
+        )
+
+        for row in candle_rows:
+
+            if not isinstance(row, list) or len(row) < 6:
+                continue
+
+            try:
+
+                timestamp = str(row[0])
+
+                candle = Candle(
+                    timestamp=timestamp,
+                    open=float(row[1]),
+                    high=float(row[2]),
+                    low=float(row[3]),
+                    close=float(row[4]),
+                    volume=float(row[5] or 0)
+                )
+
+                if (
+                    candle.high < candle.low
+                    or candle.high < max(
+                        candle.open,
+                        candle.close
+                    )
+                    or candle.low > min(
+                        candle.open,
+                        candle.close
+                    )
+                    or candle.volume < 0
+                ):
+                    continue
+
+                merged[timestamp] = candle
+
+            except (ValueError, TypeError, IndexError):
+                continue
+
+    candles = [
+        merged[key]
+        for key in sorted(merged)
+    ]
+
+    return candles
 
 
 # ---------------- INDICATOR CALCULATIONS ----------------
 
 def sma(values, period):
+
     if len(values) < period:
         return None
 
@@ -315,23 +461,29 @@ def sma(values, period):
 
 
 def ema_series(values, period):
+
     if len(values) < period:
         return []
 
     multiplier = 2 / (period + 1)
+
     current = sum(values[:period]) / period
+
     output = [None] * (period - 1) + [current]
 
     for value in values[period:]:
+
         current = (
             (value - current) * multiplier
         ) + current
+
         output.append(current)
 
     return output
 
 
 def rsi(values, period=14):
+
     if len(values) <= period:
         return None
 
@@ -352,10 +504,12 @@ def rsi(values, period=14):
         return 100.0 if avg_gain > 0 else 50.0
 
     rs = avg_gain / avg_loss
+
     return 100 - (100 / (1 + rs))
 
 
 def macd(values):
+
     fast = ema_series(values, 12)
     slow = ema_series(values, 26)
 
@@ -365,6 +519,7 @@ def macd(values):
     macd_values = []
 
     for f, s in zip(fast, slow):
+
         if f is not None and s is not None:
             macd_values.append(f - s)
 
@@ -376,15 +531,19 @@ def macd(values):
     return {
         "macd": macd_values[-1],
         "signal": signal_values[-1],
-        "histogram": macd_values[-1] - signal_values[-1]
+        "histogram": (
+            macd_values[-1] - signal_values[-1]
+        )
     }
 
 
 def bollinger_bands(values, period=20, deviations=2):
+
     if len(values) < period:
         return None
 
     recent = values[-period:]
+
     middle = sum(recent) / period
 
     variance = sum(
@@ -402,13 +561,16 @@ def bollinger_bands(values, period=20, deviations=2):
 
 
 def calculate_vwap(candles):
+
     total_volume = sum(c.volume for c in candles)
 
     if total_volume <= 0:
         return None
 
     weighted_total = sum(
-        ((c.high + c.low + c.close) / 3) * c.volume
+        (
+            (c.high + c.low + c.close) / 3
+        ) * c.volume
         for c in candles
     )
 
@@ -416,6 +578,7 @@ def calculate_vwap(candles):
 
 
 def support_resistance(candles, lookback=20):
+
     if len(candles) < lookback:
         return None
 
@@ -428,11 +591,14 @@ def support_resistance(candles, lookback=20):
 
 
 def candlestick_patterns(candles):
+
     if not candles:
         return []
 
     current = candles[-1]
+
     body = abs(current.close - current.open)
+
     candle_range = current.high - current.low
 
     patterns = []
@@ -459,10 +625,12 @@ def candlestick_patterns(candles):
         patterns.append("HAMMER")
 
     if len(candles) >= 2:
+
         previous = candles[-2]
 
         previous_bearish = previous.close < previous.open
         previous_bullish = previous.close > previous.open
+
         current_bullish = current.close > current.open
         current_bearish = current.close < current.open
 
@@ -486,7 +654,9 @@ def candlestick_patterns(candles):
 
 
 def breakout_breakdown(candles, lookback=20):
+
     if len(candles) <= lookback:
+
         return {
             "status": "INSUFFICIENT_CANDLES",
             "breakout": False,
@@ -494,9 +664,11 @@ def breakout_breakdown(candles, lookback=20):
         }
 
     previous = candles[-lookback - 1:-1]
+
     current_close = candles[-1].close
 
     previous_high = max(c.high for c in previous)
+
     previous_low = min(c.low for c in previous)
 
     return {
@@ -509,6 +681,7 @@ def breakout_breakdown(candles, lookback=20):
 
 
 def calculate_all_indicators(candles):
+
     closes = [c.close for c in candles]
 
     if not candles:
@@ -529,10 +702,16 @@ def calculate_all_indicators(candles):
     }
 
     for period in [20, 50]:
-        result["SMA"][str(period)] = sma(closes, period)
+
+        result["SMA"][str(period)] = sma(
+            closes,
+            period
+        )
 
     for period in [9, 21, 50, 200]:
+
         values = ema_series(closes, period)
+
         result["EMA"][str(period)] = (
             values[-1] if values else None
         )
@@ -544,28 +723,37 @@ def calculate_all_indicators(candles):
 
 @app.get("/")
 def home():
+
     return {
         "app": "NIFTY AI PRO",
-        "version": "8.0.1",
+        "version": "8.1.0",
         "status": "running"
     }
 
 
 @app.get("/health")
 def health():
+
     return {
         "status": "healthy",
-        "version": "8.0.1",
-        "timestamp": datetime.now(timezone.utc).isoformat()
+        "version": "8.1.0",
+        "timestamp": datetime.now(
+            timezone.utc
+        ).isoformat()
     }
 
 
 @app.get("/db-health")
 def db_health():
+
     try:
+
         with get_db_connection() as conn:
+
             with conn.cursor() as cur:
+
                 cur.execute("SELECT 1")
+
                 result = cur.fetchone()
 
         return {
@@ -575,7 +763,9 @@ def db_health():
         }
 
     except Exception as error:
+
         logger.exception("Database health check failed.")
+
         raise HTTPException(
             status_code=503,
             detail={
@@ -589,34 +779,118 @@ def db_health():
 
 @app.get("/signals")
 def signals():
+
     return {
         "markets": list(INSTRUMENTS.keys()),
         "timeframes": TIMEFRAMES,
         "mode": "PAPER_ANALYSIS",
-        "live_data": False,
+        "live_data": True,
         "engine": "MULTI_INDICATOR_ANALYSIS",
         "indicators": list(INDICATOR_CONFIG.keys()),
-        "message": "Indicator framework ready."
+        "message": "Live quote and candle APIs available."
     }
 
 
 @app.get("/market-data/{market}")
 def market_data(market: str):
+
     result = fetch_upstox_quote(market)
 
     return {
         "app": "NIFTY AI PRO",
-        "version": "8.0.1",
+        "version": "8.1.0",
         "status": "success",
         "data": result
     }
 
 
+# ---------------- LIVE CANDLE API ----------------
+
+@app.get("/candles/{market}/{timeframe}")
+def market_candles(market: str, timeframe: str):
+
+    market_name, timeframe_name = validate_market_timeframe(
+        market,
+        timeframe
+    )
+
+    candles = fetch_upstox_candles(
+        market_name,
+        timeframe_name
+    )
+
+    return {
+        "app": "NIFTY AI PRO",
+        "version": "8.1.0",
+        "status": "success",
+        "market": market_name,
+        "timeframe": timeframe_name,
+        "data_source": "UPSTOX_HISTORICAL_V3",
+        "candle_count": len(candles),
+        "candles": [
+            candle.model_dump()
+            for candle in candles
+        ],
+        "timestamp": datetime.now(
+            timezone.utc
+        ).isoformat()
+    }
+
+
+# ---------------- LIVE MARKET ANALYSIS ----------------
+
+@app.get("/market-analysis/{market}/{timeframe}")
+def market_analysis(market: str, timeframe: str):
+
+    market_name, timeframe_name = validate_market_timeframe(
+        market,
+        timeframe
+    )
+
+    candles = fetch_upstox_candles(
+        market_name,
+        timeframe_name
+    )
+
+    if len(candles) < 35:
+
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "message": "Not enough candles for full analysis.",
+                "available_candles": len(candles),
+                "minimum_required": 35
+            }
+        )
+
+    result = calculate_all_indicators(candles)
+
+    return {
+        "app": "NIFTY AI PRO",
+        "version": "8.1.0",
+        "status": "success",
+        "market": market_name,
+        "timeframe": timeframe_name,
+        "mode": "PAPER_ANALYSIS",
+        "data_source": "UPSTOX_HISTORICAL_V3",
+        "live_data": True,
+        "candle_count": len(candles),
+        "latest_candle": candles[-1].model_dump(),
+        "indicators": result,
+        "timestamp": datetime.now(
+            timezone.utc
+        ).isoformat()
+    }
+
+
+# ---------------- SIGNAL ENDPOINT ----------------
+
 @app.get("/signals/{market}/{timeframe}")
 def market_signal(market: str, timeframe: str):
 
     market_name, timeframe_name = validate_market_timeframe(
-        market, timeframe
+        market,
+        timeframe
     )
 
     quote_result = fetch_upstox_quote(market_name)
@@ -630,10 +904,13 @@ def market_signal(market: str, timeframe: str):
         "analysis_status": "WAITING_FOR_CANDLE_DATA",
         "signal": "HOLD",
         "message": (
-            "Indicator confirmation requires historical "
-            "candle data. No trading signal is generated yet."
+            "Use market-analysis endpoint for candle-based "
+            "indicator calculations. No automatic trading "
+            "signal is generated by this endpoint."
         ),
-        "timestamp": datetime.now(timezone.utc).isoformat()
+        "timestamp": datetime.now(
+            timezone.utc
+        ).isoformat()
     }
 
 
@@ -644,14 +921,19 @@ def signal_history(
     market: str = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200)
 ):
+
     try:
+
         with get_db_connection() as conn:
+
             with conn.cursor() as cur:
 
                 if market:
+
                     market_name = clean_text(market).upper()
 
                     if market_name not in INSTRUMENTS:
+
                         raise HTTPException(
                             status_code=400,
                             detail="Unsupported market."
@@ -665,9 +947,13 @@ def signal_history(
                         WHERE market = %s
                         ORDER BY created_at DESC
                         LIMIT %s
-                    """, (market_name, limit))
+                    """, (
+                        market_name,
+                        limit
+                    ))
 
                 else:
+
                     cur.execute("""
                         SELECT id, market, timeframe, signal_type,
                                entry_price, target_1, target_2,
@@ -682,6 +968,7 @@ def signal_history(
         history = []
 
         for row in rows:
+
             history.append({
                 "id": row[0],
                 "market": row[1],
@@ -707,7 +994,9 @@ def signal_history(
         raise
 
     except Exception as error:
+
         logger.exception("Signal history request failed.")
+
         raise HTTPException(
             status_code=503,
             detail={
@@ -721,21 +1010,24 @@ def signal_history(
 
 @app.get("/indicators")
 def indicators():
+
     return {
         "engine": "MULTI_INDICATOR_ANALYSIS",
         "markets": list(INSTRUMENTS.keys()),
         "timeframes": TIMEFRAMES,
         "indicators": INDICATOR_CONFIG,
         "calculation_endpoint": "/indicators/calculate",
-        "status": "READY_FOR_CANDLE_DATA",
+        "live_candle_endpoint": "/candles/{market}/{timeframe}",
+        "market_analysis_endpoint": "/market-analysis/{market}/{timeframe}",
+        "status": "READY_FOR_LIVE_CANDLE_DATA",
         "message": (
-            "Indicator configuration is ready. "
-            "Actual calculations require historical OHLCV candles."
+            "Historical candle and indicator calculation "
+            "endpoints are available."
         )
     }
 
 
-# ---------------- INDICATOR CALCULATION API ----------------
+# ---------------- MANUAL CANDLE INDICATOR CALCULATION ----------------
 
 @app.post("/indicators/calculate")
 def indicator_calculation(request: CandleRequest):
@@ -748,24 +1040,34 @@ def indicator_calculation(request: CandleRequest):
     candles = request.candles
 
     if len(candles) < 2:
+
         raise HTTPException(
             status_code=400,
             detail="At least 2 candles are required."
         )
 
     for candle in candles:
+
         if (
             candle.high < candle.low
-            or candle.high < max(candle.open, candle.close)
-            or candle.low > min(candle.open, candle.close)
+            or candle.high < max(
+                candle.open,
+                candle.close
+            )
+            or candle.low > min(
+                candle.open,
+                candle.close
+            )
             or candle.volume < 0
         ):
+
             raise HTTPException(
                 status_code=400,
                 detail="Invalid OHLCV candle values."
             )
 
     try:
+
         result = calculate_all_indicators(candles)
 
         return {
@@ -777,21 +1079,24 @@ def indicator_calculation(request: CandleRequest):
             "indicators": result,
             "note": (
                 "Values are calculated only from the candles "
-                "provided in this request. They are not live "
-                "market values unless the supplied candles "
-                "come from an authorized live data source."
+                "provided in this request."
             ),
-            "timestamp": datetime.now(timezone.utc).isoformat()
+            "timestamp": datetime.now(
+                timezone.utc
+            ).isoformat()
         }
 
     except ValueError as error:
+
         raise HTTPException(
             status_code=400,
             detail=str(error)
         )
 
     except Exception:
+
         logger.exception("Indicator calculation failed.")
+
         raise HTTPException(
             status_code=500,
             detail="Indicator calculation failed."
