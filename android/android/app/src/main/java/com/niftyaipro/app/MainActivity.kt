@@ -6,6 +6,9 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
@@ -50,20 +53,26 @@ class MainActivity : Activity() {
     private lateinit var liveQuoteStatus: TextView
     private lateinit var liveQuoteDetails: TextView
 
+    private lateinit var candleChartView: CandleChartView
+    private lateinit var candleStatusText: TextView
+
     private val categoryBoxes =
         mutableMapOf<String, LinearLayout>()
 
     private var category = "INDEX"
     private var market = "NIFTY 50"
     private var timeframe = "5 MIN"
+
     private var signalLoading = false
     private var quoteLoading = false
+    private var candleLoading = false
 
     private val quoteHandler = Handler(Looper.getMainLooper())
 
     private val quoteRefreshRunnable = object : Runnable {
         override fun run() {
             fetchMarketData()
+            fetchCandles()
             quoteHandler.postDelayed(this, 30000)
         }
     }
@@ -79,6 +88,14 @@ class MainActivity : Activity() {
         )
     )
 
+    private data class Candle(
+        val timestamp: String,
+        val open: Double,
+        val high: Double,
+        val low: Double,
+        val close: Double
+    )
+
     private fun dp(value: Int): Int =
         (value * resources.displayMetrics.density).toInt()
 
@@ -86,11 +103,16 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
 
         showDashboard()
+
         checkBackend()
         checkIndicatorConfig()
 
         fetchMarketData()
-        quoteHandler.postDelayed(quoteRefreshRunnable, 30000)
+        fetchCandles()
+
+        quoteHandler.postDelayed(
+            quoteRefreshRunnable, 30000
+        )
     }
 
     override fun onDestroy() {
@@ -148,6 +170,158 @@ class MainActivity : Activity() {
             background = rounded(card)
         }
     }
+
+    // =========================================
+    // REAL CANDLESTICK CHART VIEW
+    // =========================================
+
+    inner class CandleChartView : View(this@MainActivity) {
+
+        private val paint =
+            Paint(Paint.ANTI_ALIAS_FLAG)
+
+        private var candles = listOf<Candle>()
+
+        fun setCandles(data: List<Candle>) {
+            candles = data.takeLast(80)
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+
+            canvas.drawColor(card)
+
+            if (candles.isEmpty()) {
+                paint.color = muted
+                paint.textSize = dp(14).toFloat()
+
+                canvas.drawText(
+                    "Waiting for candle data...",
+                    dp(15).toFloat(),
+                    height / 2f,
+                    paint
+                )
+                return
+            }
+
+            val left = dp(12).toFloat()
+            val right = width - dp(12).toFloat()
+            val top = dp(28).toFloat()
+            val bottom = height - dp(25).toFloat()
+
+            val maxPrice = candles.maxOf { it.high }
+            val minPrice = candles.minOf { it.low }
+
+            val range =
+                (maxPrice - minPrice).coerceAtLeast(0.01)
+
+            fun y(price: Double): Float {
+                return bottom -
+                    ((price - minPrice) / range).toFloat() *
+                    (bottom - top)
+            }
+
+            // Grid lines
+
+            paint.color = Color.rgb(48, 65, 90)
+            paint.strokeWidth = dp(1).toFloat()
+
+            for (i in 0..4) {
+                val gy = top + (bottom - top) * i / 4f
+
+                canvas.drawLine(
+                    left, gy, right, gy, paint
+                )
+            }
+
+            // Candlestick spacing
+
+            val spacing =
+                (right - left) / candles.size.toFloat()
+
+            val candleWidth =
+                (spacing * 0.58f).coerceAtLeast(
+                    dp(2).toFloat()
+                )
+
+            candles.forEachIndexed { index, candle ->
+
+                val x = left + spacing * (index + 0.5f)
+
+                val candleColor =
+                    if (candle.close >= candle.open) green
+                    else red
+
+                paint.color = candleColor
+                paint.strokeWidth = dp(1.5f).toFloat()
+
+                // High to Low wick
+
+                canvas.drawLine(
+                    x,
+                    y(candle.high),
+                    x,
+                    y(candle.low),
+                    paint
+                )
+
+                // Open to Close body
+
+                val bodyTop = minOf(
+                    y(candle.open),
+                    y(candle.close)
+                )
+
+                val bodyBottom = maxOf(
+                    y(candle.open),
+                    y(candle.close)
+                )
+
+                paint.style = Paint.Style.FILL
+
+                canvas.drawRect(
+                    RectF(
+                        x - candleWidth / 2,
+                        bodyTop,
+                        x + candleWidth / 2,
+                        maxOf(
+                            bodyBottom,
+                            bodyTop + dp(2)
+                        )
+                    ),
+                    paint
+                )
+            }
+
+            // Price labels
+
+            paint.color = muted
+            paint.textSize = dp(10).toFloat()
+
+            canvas.drawText(
+                String.format(
+                    Locale.US, "%.2f", maxPrice
+                ),
+                left,
+                dp(17).toFloat(),
+                paint
+            )
+
+            canvas.drawText(
+                String.format(
+                    Locale.US, "%.2f", minPrice
+                ),
+                left,
+                height - dp(5).toFloat(),
+                paint
+            )
+        }
+    }
+
+    // =========================================
+    // DASHBOARD
+    // =========================================
 
     private fun showDashboard() {
 
@@ -247,7 +421,11 @@ class MainActivity : Activity() {
             val params = LinearLayout.LayoutParams(
                 dp(112), dp(112)
             )
-            params.setMargins(dp(4), dp(2), dp(4), dp(2))
+
+            params.setMargins(
+                dp(4), dp(2), dp(4), dp(2)
+            )
+
             categoryRow.addView(box, params)
         }
 
@@ -274,6 +452,7 @@ class MainActivity : Activity() {
         selectedMarketText = text(
             "SELECTED MARKET: $market", 14f, green, true
         )
+
         mainLayout.addView(selectedMarketText)
 
         // LIVE MARKET PRICE
@@ -286,14 +465,15 @@ class MainActivity : Activity() {
             "● CONNECTING TO UPSTOX",
             12f, yellow, true
         )
+
         liveCard.addView(liveQuoteStatus)
 
         addSpace(liveCard, 8)
 
         livePriceText = text(
-            "₹ --",
-            30f, green, true
+            "₹ --", 30f, green, true
         )
+
         liveCard.addView(livePriceText)
 
         addSpace(liveCard, 8)
@@ -302,11 +482,13 @@ class MainActivity : Activity() {
             "Open: --\nHigh: --\nLow: --\nChange: --\nUpdated: --",
             13f, white
         )
+
         liveCard.addView(liveQuoteDetails)
 
         addSpace(liveCard, 10)
 
         val liveRefreshButton = button("REFRESH LIVE PRICE")
+
         liveRefreshButton.setOnClickListener {
             fetchMarketData()
         }
@@ -330,12 +512,14 @@ class MainActivity : Activity() {
         signalStatus = text(
             "● WAITING FOR DATA", 12f, yellow, true
         )
+
         signalCard.addView(signalStatus)
 
         addSpace(signalCard, 10)
 
         signalText = text("HOLD", 25f, yellow, true)
         signalText.gravity = Gravity.CENTER
+
         signalCard.addView(signalText)
 
         addSpace(signalCard, 8)
@@ -343,6 +527,7 @@ class MainActivity : Activity() {
         strengthText = text(
             "Signal Strength: --", 14f, muted, true
         )
+
         signalCard.addView(strengthText)
 
         addSpace(signalCard, 8)
@@ -370,7 +555,11 @@ class MainActivity : Activity() {
             val params = LinearLayout.LayoutParams(
                 0, dp(44), 1f
             )
-            params.setMargins(dp(4), 0, dp(4), 0)
+
+            params.setMargins(
+                dp(4), 0, dp(4), 0
+            )
+
             signalRow.addView(tile, params)
         }
 
@@ -382,6 +571,7 @@ class MainActivity : Activity() {
             "Paper analysis only. Historical candle data is required.",
             12f, muted
         )
+
         signalCard.addView(signalMessage)
 
         addSpace(signalCard, 12)
@@ -391,6 +581,7 @@ class MainActivity : Activity() {
         refreshButton.setOnClickListener {
             fetchSignal()
             fetchMarketData()
+            fetchCandles()
         }
 
         signalCard.addView(
@@ -435,17 +626,25 @@ class MainActivity : Activity() {
             val b = button(tf)
 
             b.setOnClickListener {
+
                 timeframe = tf
+
                 updateOverview()
                 updateTimeframeAppearance()
                 resetSignal()
+
                 fetchSignal()
+                fetchCandles()
             }
 
             val params = LinearLayout.LayoutParams(
                 0, dp(48), 1f
             )
-            params.setMargins(dp(4), 0, dp(4), 0)
+
+            params.setMargins(
+                dp(4), 0, dp(4), 0
+            )
+
             timeframeRow.addView(b, params)
         }
 
@@ -462,6 +661,7 @@ class MainActivity : Activity() {
             "● CHECKING INDICATOR CONFIGURATION",
             12f, yellow, true
         )
+
         indicatorCard.addView(indicatorStatusText)
 
         addSpace(indicatorCard, 12)
@@ -531,34 +731,37 @@ class MainActivity : Activity() {
 
         mainLayout.addView(indicatorCard)
 
-        // CHART
+        // REAL CANDLESTICK CHART
 
-        addHeading("CHART ANALYSIS")
+        addHeading("REAL CANDLESTICK CHART")
 
         val chartCard = makeCard()
 
-        chartCard.addView(
-            text("CHART PREVIEW", 13f, green, true)
+        candleStatusText = text(
+            "● LOADING HISTORICAL CANDLES",
+            12f, yellow, true
         )
 
-        addSpace(chartCard, 8)
+        chartCard.addView(candleStatusText)
+
+        addSpace(chartCard, 12)
+
+        candleChartView = CandleChartView()
 
         chartCard.addView(
-            text(
-                "▂   ▄   ▃   ▆   ▅   ▇   ▄   ▆   ▇",
-                25f, green, true
+            candleChartView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(270)
             )
         )
 
-        addSpace(chartCard, 8)
+        addSpace(chartCard, 10)
 
         chartCard.addView(
             text(
-                "Support: Waiting for data\n" +
-                "Resistance: Waiting for data\n" +
-                "Pattern: Waiting for candles\n\n" +
-                "Sample preview - not live market data.",
-                13f, muted
+                "GREEN: BULLISH  |  RED: BEARISH",
+                11f, muted, true
             )
         )
 
@@ -609,7 +812,9 @@ class MainActivity : Activity() {
         showMarketOptions()
     }
 
+    // =========================================
     // INDICATOR GROUP UI
+    // =========================================
 
     private fun addIndicatorGroup(
         parent: LinearLayout,
@@ -630,8 +835,7 @@ class MainActivity : Activity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(dp(8), dp(9), dp(8), dp(9))
                 background = rounded(
-                    Color.rgb(24, 39, 65),
-                    10f
+                    Color.rgb(24, 39, 65), 10f
                 )
             }
 
@@ -640,9 +844,9 @@ class MainActivity : Activity() {
             )
 
             val valueText = text(
-                "WAITING FOR DATA",
-                10f, yellow, true
+                "WAITING FOR DATA", 10f, yellow, true
             )
+
             valueText.gravity = Gravity.END
 
             row.addView(
@@ -665,7 +869,9 @@ class MainActivity : Activity() {
         addSpace(parent, 7)
     }
 
+    // =========================================
     // CATEGORY
+    // =========================================
 
     private fun selectCategory(newCategory: String) {
 
@@ -678,7 +884,9 @@ class MainActivity : Activity() {
         showMarketOptions()
         updateOverview()
         resetSignal()
+
         fetchMarketData()
+        fetchCandles()
     }
 
     private fun updateCategoryAppearance() {
@@ -696,13 +904,17 @@ class MainActivity : Activity() {
         }
     }
 
+    // =========================================
     // BUTTON
+    // =========================================
 
     private fun button(label: String): TextView {
         return text(label, 13f, white, true).apply {
             gravity = Gravity.CENTER
             background = rounded(blue, 12f)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPadding(
+                dp(8), dp(8), dp(8), dp(8)
+            )
         }
     }
 
@@ -710,19 +922,26 @@ class MainActivity : Activity() {
 
         for (i in 0 until timeframeRow.childCount) {
 
-            val item = timeframeRow.getChildAt(i) as TextView
-            val selected = item.text.toString() == timeframe
+            val item =
+                timeframeRow.getChildAt(i) as TextView
+
+            val selected =
+                item.text.toString() == timeframe
 
             item.background = rounded(
                 if (selected) green else blue,
                 12f
             )
 
-            item.setTextColor(if (selected) bg else white)
+            item.setTextColor(
+                if (selected) bg else white
+            )
         }
     }
 
+    // =========================================
     // MARKET OPTIONS
+    // =========================================
 
     private fun showMarketOptions() {
 
@@ -731,8 +950,12 @@ class MainActivity : Activity() {
         markets[category]?.forEach { name ->
 
             val item = text(name, 12f, white, true)
+
             item.gravity = Gravity.CENTER
-            item.setPadding(dp(14), dp(12), dp(14), dp(12))
+
+            item.setPadding(
+                dp(14), dp(12), dp(14), dp(12)
+            )
 
             item.background = rounded(
                 if (market == name) blue else card,
@@ -740,11 +963,15 @@ class MainActivity : Activity() {
             )
 
             item.setOnClickListener {
+
                 market = name
+
                 showMarketOptions()
                 updateOverview()
                 resetSignal()
+
                 fetchMarketData()
+                fetchCandles()
             }
 
             val params = LinearLayout.LayoutParams(
@@ -752,14 +979,20 @@ class MainActivity : Activity() {
                 dp(44)
             )
 
-            params.setMargins(dp(3), dp(3), dp(3), dp(3))
+            params.setMargins(
+                dp(3), dp(3), dp(3), dp(3)
+            )
+
             marketOptions.addView(item, params)
         }
 
-        selectedMarketText.text = "SELECTED MARKET: $market"
+        selectedMarketText.text =
+            "SELECTED MARKET: $market"
     }
 
+    // =========================================
     // OVERVIEW
+    // =========================================
 
     private fun updateOverview() {
 
@@ -775,7 +1008,156 @@ class MainActivity : Activity() {
             "MACD: --"
     }
 
+    // =========================================
+    // FETCH HISTORICAL CANDLES
+    // =========================================
+
+    private fun fetchCandles() {
+
+        if (market !in listOf("NIFTY 50", "BANK NIFTY")) {
+
+            if (::candleStatusText.isInitialized) {
+                candleStatusText.text =
+                    "● MARKET NOT SUPPORTED"
+                candleStatusText.setTextColor(yellow)
+                candleChartView.setCandles(emptyList())
+            }
+
+            return
+        }
+
+        if (candleLoading) return
+
+        val requestedMarket = market
+        val requestedTimeframe = timeframe
+
+        candleLoading = true
+
+        candleStatusText.text =
+            "● FETCHING HISTORICAL CANDLES..."
+
+        candleStatusText.setTextColor(yellow)
+
+        thread {
+
+            var result = listOf<Candle>()
+            var error = ""
+
+            try {
+
+                val url = URL(
+                    "$baseUrl/candles/" +
+                    "${Uri.encode(requestedMarket)}/" +
+                    "${Uri.encode(requestedTimeframe)}"
+                )
+
+                val connection =
+                    url.openConnection() as HttpURLConnection
+
+                connection.connectTimeout = 20000
+                connection.readTimeout = 20000
+                connection.requestMethod = "GET"
+
+                val code = connection.responseCode
+
+                val stream = if (code in 200..299) {
+                    connection.inputStream
+                } else {
+                    connection.errorStream
+                }
+
+                val body = stream?.bufferedReader()?.use {
+                    it.readText()
+                } ?: ""
+
+                connection.disconnect()
+
+                if (code !in 200..299) {
+                    throw Exception("HTTP Error: $code")
+                }
+
+                val json = JSONObject(body)
+
+                if (json.optString("status") != "success") {
+                    throw Exception(
+                        "Candle API unsuccessful"
+                    )
+                }
+
+                val array = json.getJSONArray("candles")
+
+                val list = mutableListOf<Candle>()
+
+                for (i in 0 until array.length()) {
+
+                    val item = array.getJSONObject(i)
+
+                    val candle = Candle(
+                        timestamp = item.optString("timestamp"),
+                        open = item.optDouble("open"),
+                        high = item.optDouble("high"),
+                        low = item.optDouble("low"),
+                        close = item.optDouble("close")
+                    )
+
+                    if (
+                        candle.open > 0 &&
+                        candle.high > 0 &&
+                        candle.low > 0 &&
+                        candle.close > 0 &&
+                        candle.high >= candle.low
+                    ) {
+                        list.add(candle)
+                    }
+                }
+
+                result = list
+
+                if (result.isEmpty()) {
+                    throw Exception("No valid candles received")
+                }
+
+            } catch (e: Exception) {
+
+                error = e.message
+                    ?: "Candle loading failed"
+            }
+
+            runOnUiThread {
+
+                candleLoading = false
+
+                if (
+                    market != requestedMarket ||
+                    timeframe != requestedTimeframe
+                ) {
+                    return@runOnUiThread
+                }
+
+                if (error.isEmpty()) {
+
+                    candleChartView.setCandles(result)
+
+                    candleStatusText.text =
+                        "● HISTORICAL DATA CONNECTED • " +
+                        "${result.size} CANDLES"
+
+                    candleStatusText.setTextColor(green)
+
+                } else {
+
+                    candleStatusText.text =
+                        "● CHART ERROR: $error"
+
+                    candleStatusText.setTextColor(red)
+                }
+            }
+        }
+    }
+
+    // =========================================
     // FETCH LIVE MARKET DATA
+    // =========================================
 
     private fun fetchMarketData() {
 
@@ -783,21 +1165,30 @@ class MainActivity : Activity() {
 
         val requestedMarket = market
 
-        if (requestedMarket !in listOf("NIFTY 50", "BANK NIFTY")) {
-            liveQuoteStatus.text = "● MARKET NOT SUPPORTED"
+        if (
+            requestedMarket !in
+            listOf("NIFTY 50", "BANK NIFTY")
+        ) {
+
+            liveQuoteStatus.text =
+                "● MARKET NOT SUPPORTED"
+
             liveQuoteStatus.setTextColor(yellow)
+
             livePriceText.text = "₹ --"
+
             liveQuoteDetails.text =
                 "Live data is currently available for NIFTY 50 and BANK NIFTY."
+
             return
         }
 
         quoteLoading = true
 
-        runOnUiThread {
-            liveQuoteStatus.text = "● FETCHING LIVE DATA..."
-            liveQuoteStatus.setTextColor(yellow)
-        }
+        liveQuoteStatus.text =
+            "● FETCHING LIVE DATA..."
+
+        liveQuoteStatus.setTextColor(yellow)
 
         thread {
 
@@ -813,7 +1204,8 @@ class MainActivity : Activity() {
             try {
 
                 val url = URL(
-                    "$baseUrl/market-data/${Uri.encode(requestedMarket)}"
+                    "$baseUrl/market-data/" +
+                    Uri.encode(requestedMarket)
                 )
 
                 val connection =
@@ -838,14 +1230,19 @@ class MainActivity : Activity() {
                 connection.disconnect()
 
                 if (code !in 200..299) {
-                    throw Exception("Backend HTTP error: $code")
+                    throw Exception(
+                        "Backend HTTP error: $code"
+                    )
                 }
 
                 val json = JSONObject(body)
 
                 if (json.optString("status") != "success") {
                     throw Exception(
-                        json.optString("message", "Market data unavailable")
+                        json.optString(
+                            "message",
+                            "Market data unavailable"
+                        )
                     )
                 }
 
@@ -856,14 +1253,20 @@ class MainActivity : Activity() {
                 high = data.optDouble("high", 0.0)
                 low = data.optDouble("low", 0.0)
                 change = data.optDouble("net_change", 0.0)
-                timestamp = data.optString("timestamp", "--")
+
+                timestamp =
+                    data.optString("timestamp", "--")
+
                 live = data.optBoolean("live_data", false)
 
                 if (price <= 0.0) {
-                    throw Exception("Invalid market price received")
+                    throw Exception(
+                        "Invalid market price received"
+                    )
                 }
 
             } catch (e: Exception) {
+
                 errorMessage =
                     e.message ?: "Unable to fetch market data"
             }
@@ -879,15 +1282,20 @@ class MainActivity : Activity() {
                 if (errorMessage.isEmpty()) {
 
                     liveQuoteStatus.text =
-                        if (live) "● UPSTOX LIVE DATA CONNECTED"
-                        else "● DATA RECEIVED"
+                        if (live) {
+                            "● UPSTOX LIVE DATA CONNECTED"
+                        } else {
+                            "● DATA RECEIVED"
+                        }
 
                     liveQuoteStatus.setTextColor(
                         if (live) green else yellow
                     )
 
                     livePriceText.text =
-                        "₹ ${String.format(Locale.US, "%.2f", price)}"
+                        "₹ " + String.format(
+                            Locale.US, "%.2f", price
+                        )
 
                     livePriceText.setTextColor(
                         if (change >= 0) green else red
@@ -902,7 +1310,9 @@ class MainActivity : Activity() {
 
                 } else {
 
-                    liveQuoteStatus.text = "● LIVE DATA ERROR"
+                    liveQuoteStatus.text =
+                        "● LIVE DATA ERROR"
+
                     liveQuoteStatus.setTextColor(red)
 
                     liveQuoteDetails.text = errorMessage
@@ -911,41 +1321,59 @@ class MainActivity : Activity() {
         }
     }
 
+    // =========================================
     // SIGNAL RESET
+    // =========================================
 
     private fun resetSignal() {
 
         signalText.text = "HOLD"
         signalText.setTextColor(yellow)
 
-        signalStatus.text = "● WAITING FOR DATA"
+        signalStatus.text =
+            "● WAITING FOR DATA"
+
         signalStatus.setTextColor(yellow)
 
-        strengthText.text = "Signal Strength: --"
+        strengthText.text =
+            "Signal Strength: --"
 
         signalMessage.text =
             "Historical candle data is required for analysis."
     }
 
+    // =========================================
     // FETCH SIGNAL
+    // =========================================
 
     private fun fetchSignal() {
 
         if (signalLoading) return
 
-        if (market !in listOf("NIFTY 50", "BANK NIFTY")) {
+        if (
+            market !in listOf("NIFTY 50", "BANK NIFTY")
+        ) {
+
             signalText.text = "HOLD"
+
             signalMessage.text =
                 "Backend currently supports NIFTY 50 and BANK NIFTY only."
+
             return
         }
 
         signalLoading = true
 
         signalText.text = "LOADING..."
-        signalStatus.text = "● REQUESTING DATA"
+
+        signalStatus.text =
+            "● REQUESTING DATA"
+
         signalStatus.setTextColor(yellow)
-        signalMessage.text = "Connecting to signal endpoint..."
+
+        signalMessage.text =
+            "Connecting to signal endpoint..."
+
         refreshButton.text = "PLEASE WAIT"
 
         val requestedMarket = market
@@ -993,7 +1421,7 @@ class MainActivity : Activity() {
 
                     resultSignal =
                         json.optString("signal", "HOLD")
-                            .uppercase()
+                            .uppercase(Locale.US)
 
                     resultStrength =
                         json.optString("strength", "--")
@@ -1004,30 +1432,41 @@ class MainActivity : Activity() {
                             "Backend response received."
                         )
 
-                    if (resultSignal !in
-                        listOf("BUY", "SELL", "HOLD")) {
+                    if (
+                        resultSignal !in
+                        listOf("BUY", "SELL", "HOLD")
+                    ) {
 
                         resultSignal = ""
+
                         errorMessage =
                             "No valid signal in backend response."
                     }
 
                 } else {
-                    errorMessage = "Backend HTTP error: $code"
+
+                    errorMessage =
+                        "Backend HTTP error: $code"
                 }
 
             } catch (e: Exception) {
+
                 errorMessage =
-                    "Connection error: ${e.message ?: "Unknown error"}"
+                    "Connection error: " +
+                    (e.message ?: "Unknown error")
             }
 
             runOnUiThread {
 
                 signalLoading = false
-                refreshButton.text = "REFRESH ANALYSIS"
 
-                if (market != requestedMarket ||
-                    timeframe != requestedTimeframe) {
+                refreshButton.text =
+                    "REFRESH ANALYSIS"
+
+                if (
+                    market != requestedMarket ||
+                    timeframe != requestedTimeframe
+                ) {
                     return@runOnUiThread
                 }
 
@@ -1043,7 +1482,9 @@ class MainActivity : Activity() {
                         }
                     )
 
-                    signalStatus.text = "● BACKEND RESPONSE RECEIVED"
+                    signalStatus.text =
+                        "● BACKEND RESPONSE RECEIVED"
+
                     signalStatus.setTextColor(green)
 
                     strengthText.text =
@@ -1056,17 +1497,23 @@ class MainActivity : Activity() {
                     signalText.text = "HOLD"
                     signalText.setTextColor(yellow)
 
-                    signalStatus.text = "● DATA UNAVAILABLE"
+                    signalStatus.text =
+                        "● DATA UNAVAILABLE"
+
                     signalStatus.setTextColor(yellow)
 
-                    strengthText.text = "Signal Strength: --"
+                    strengthText.text =
+                        "Signal Strength: --"
+
                     signalMessage.text = errorMessage
                 }
             }
         }
     }
 
+    // =========================================
     // INDICATOR CONFIGURATION CHECK
+    // =========================================
 
     private fun checkIndicatorConfig() {
 
@@ -1088,6 +1535,7 @@ class MainActivity : Activity() {
                 val code = connection.responseCode
 
                 if (code in 200..299) {
+
                     val body = connection.inputStream
                         .bufferedReader()
                         .use { it.readText() }
@@ -1102,6 +1550,7 @@ class MainActivity : Activity() {
                 connection.disconnect()
 
             } catch (e: Exception) {
+
                 success = false
             }
 
@@ -1121,7 +1570,9 @@ class MainActivity : Activity() {
         }
     }
 
+    // =========================================
     // BACKEND HEALTH
+    // =========================================
 
     private fun checkBackend() {
 
@@ -1138,17 +1589,19 @@ class MainActivity : Activity() {
                 connection.readTimeout = 10000
                 connection.requestMethod = "GET"
 
-                val success = connection.responseCode == 200
+                val success =
+                    connection.responseCode == 200
 
                 connection.disconnect()
 
                 runOnUiThread {
 
-                    statusText.text = if (success) {
-                        "● BACKEND CONNECTED"
-                    } else {
-                        "● BACKEND NOT AVAILABLE"
-                    }
+                    statusText.text =
+                        if (success) {
+                            "● BACKEND CONNECTED"
+                        } else {
+                            "● BACKEND NOT AVAILABLE"
+                        }
 
                     statusText.setTextColor(
                         if (success) green else Color.RED
@@ -1158,7 +1611,10 @@ class MainActivity : Activity() {
             } catch (e: Exception) {
 
                 runOnUiThread {
-                    statusText.text = "● CONNECTION ERROR"
+
+                    statusText.text =
+                        "● CONNECTION ERROR"
+
                     statusText.setTextColor(Color.RED)
                 }
             }
