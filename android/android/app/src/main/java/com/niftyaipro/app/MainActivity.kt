@@ -88,7 +88,8 @@ class MainActivity : Activity() {
         )
     )
 
-    private data class Candle(
+    // FIX 1: Candle is no longer private
+    data class Candle(
         val timestamp: String,
         val open: Double,
         val high: Double,
@@ -109,6 +110,7 @@ class MainActivity : Activity() {
 
         fetchMarketData()
         fetchCandles()
+        fetchSignal()
 
         quoteHandler.postDelayed(
             quoteRefreshRunnable, 30000
@@ -223,7 +225,6 @@ class MainActivity : Activity() {
             }
 
             // Grid lines
-
             paint.color = Color.rgb(48, 65, 90)
             paint.strokeWidth = dp(1).toFloat()
 
@@ -236,7 +237,6 @@ class MainActivity : Activity() {
             }
 
             // Candlestick spacing
-
             val spacing =
                 (right - left) / candles.size.toFloat()
 
@@ -257,7 +257,6 @@ class MainActivity : Activity() {
                 paint.strokeWidth = dp(1.5f).toFloat()
 
                 // High to Low wick
-
                 canvas.drawLine(
                     x,
                     y(candle.high),
@@ -267,7 +266,6 @@ class MainActivity : Activity() {
                 )
 
                 // Open to Close body
-
                 val bodyTop = minOf(
                     y(candle.open),
                     y(candle.close)
@@ -287,7 +285,8 @@ class MainActivity : Activity() {
                         x + candleWidth / 2,
                         maxOf(
                             bodyBottom,
-                            bodyTop + dp(2)
+                            // FIX 2: Float + Float
+                            bodyTop + dp(2).toFloat()
                         )
                     ),
                     paint
@@ -295,7 +294,6 @@ class MainActivity : Activity() {
             }
 
             // Price labels
-
             paint.color = muted
             paint.textSize = dp(10).toFloat()
 
@@ -357,7 +355,6 @@ class MainActivity : Activity() {
         mainLayout.addView(statusText)
 
         // CATEGORY
-
         addHeading("SELECT MARKET CATEGORY")
 
         val categoryScroll = HorizontalScrollView(this).apply {
@@ -435,7 +432,6 @@ class MainActivity : Activity() {
         updateCategoryAppearance()
 
         // MARKET
-
         addHeading("CHOOSE MARKET")
 
         val marketScroll = HorizontalScrollView(this).apply {
@@ -456,7 +452,6 @@ class MainActivity : Activity() {
         mainLayout.addView(selectedMarketText)
 
         // LIVE MARKET PRICE
-
         addHeading("LIVE MARKET PRICE")
 
         val liveCard = makeCard()
@@ -467,7 +462,6 @@ class MainActivity : Activity() {
         )
 
         liveCard.addView(liveQuoteStatus)
-
         addSpace(liveCard, 8)
 
         livePriceText = text(
@@ -475,7 +469,6 @@ class MainActivity : Activity() {
         )
 
         liveCard.addView(livePriceText)
-
         addSpace(liveCard, 8)
 
         liveQuoteDetails = text(
@@ -484,7 +477,6 @@ class MainActivity : Activity() {
         )
 
         liveCard.addView(liveQuoteDetails)
-
         addSpace(liveCard, 10)
 
         val liveRefreshButton = button("REFRESH LIVE PRICE")
@@ -504,7 +496,6 @@ class MainActivity : Activity() {
         mainLayout.addView(liveCard)
 
         // SIGNAL
-
         addHeading("PAPER ANALYSIS SIGNAL")
 
         val signalCard = makeCard()
@@ -514,14 +505,12 @@ class MainActivity : Activity() {
         )
 
         signalCard.addView(signalStatus)
-
         addSpace(signalCard, 10)
 
         signalText = text("HOLD", 25f, yellow, true)
         signalText.gravity = Gravity.CENTER
 
         signalCard.addView(signalText)
-
         addSpace(signalCard, 8)
 
         strengthText = text(
@@ -529,7 +518,6 @@ class MainActivity : Activity() {
         )
 
         signalCard.addView(strengthText)
-
         addSpace(signalCard, 8)
 
         val signalRow = LinearLayout(this).apply {
@@ -564,7 +552,6 @@ class MainActivity : Activity() {
         }
 
         signalCard.addView(signalRow)
-
         addSpace(signalCard, 10)
 
         signalMessage = text(
@@ -573,7 +560,6 @@ class MainActivity : Activity() {
         )
 
         signalCard.addView(signalMessage)
-
         addSpace(signalCard, 12)
 
         refreshButton = button("REFRESH ANALYSIS")
@@ -595,7 +581,6 @@ class MainActivity : Activity() {
         mainLayout.addView(signalCard)
 
         // OVERVIEW
-
         addHeading("MARKET OVERVIEW")
 
         val overviewCard = makeCard()
@@ -614,7 +599,6 @@ class MainActivity : Activity() {
         mainLayout.addView(overviewCard)
 
         // TIMEFRAME
-
         addHeading("TIMEFRAME")
 
         timeframeRow = LinearLayout(this).apply {
@@ -652,7 +636,6 @@ class MainActivity : Activity() {
         updateTimeframeAppearance()
 
         // TECHNICAL INDICATORS
-
         addHeading("TECHNICAL INDICATORS")
 
         val indicatorCard = makeCard()
@@ -663,7 +646,6 @@ class MainActivity : Activity() {
         )
 
         indicatorCard.addView(indicatorStatusText)
-
         addSpace(indicatorCard, 12)
 
         addIndicatorGroup(
@@ -732,7 +714,6 @@ class MainActivity : Activity() {
         mainLayout.addView(indicatorCard)
 
         // REAL CANDLESTICK CHART
-
         addHeading("REAL CANDLESTICK CHART")
 
         val chartCard = makeCard()
@@ -743,7 +724,6 @@ class MainActivity : Activity() {
         )
 
         chartCard.addView(candleStatusText)
-
         addSpace(chartCard, 12)
 
         candleChartView = CandleChartView()
@@ -768,7 +748,6 @@ class MainActivity : Activity() {
         mainLayout.addView(chartCard)
 
         // BOTTOM MENU
-
         addHeading("BOTTOM MENU")
 
         val nav = LinearLayout(this).apply {
@@ -799,7 +778,6 @@ class MainActivity : Activity() {
         }
 
         mainLayout.addView(nav)
-
         addSpace(mainLayout, 15)
 
         mainLayout.addView(
