@@ -257,7 +257,7 @@ def fetch_upstox_candles(market, timeframe):
     interval = "5" if timeframe == "5 MIN" else "15"
 
     today = datetime.now(IST).date()
-    from_date = today - timedelta(days=28)
+    from_date = today - timedelta(days=60)
     to_date = today
     encoded_key = quote(instrument_key, safe="")
 
