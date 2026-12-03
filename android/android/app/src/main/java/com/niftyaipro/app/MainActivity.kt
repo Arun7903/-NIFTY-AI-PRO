@@ -371,7 +371,7 @@ class MainActivity : Activity() {
         }
         indicatorStatus.text = "● WAITING FOR MARKET ANALYSIS"
         candleStatus.text = "● LOADING CANDLES..."
-        candleChart.setCandles(emptyList())
+        chart.setCandles(emptyList<Candle>())
     }
 
     private fun fetchAll() {
