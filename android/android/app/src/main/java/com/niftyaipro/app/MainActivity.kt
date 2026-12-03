@@ -87,7 +87,7 @@ class MainActivity : Activity() {
             fetchMarketAnalysis()
             fetchQuote()
             fetchCandles()
-            handler.postDelayed(this, 30000L)
+            handler.postDelayed(this, 10000L)
         }
     }
 
@@ -97,7 +97,7 @@ class MainActivity : Activity() {
         checkBackend()
         fetchSectionLists()
         fetchAll()
-        handler.postDelayed(autoRefresh, 30000L)
+        handler.postDelayed(autoRefresh, 10000L)
     }
 
     override fun onDestroy() {
