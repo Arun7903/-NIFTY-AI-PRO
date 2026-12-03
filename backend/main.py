@@ -25,7 +25,7 @@ IST = ZoneInfo("Asia/Kolkata")
 app = FastAPI(
     title="NIFTY AI PRO",
     description="Live market data, historical candles, indicators and paper-analysis signals",
-    version="8.2.0"
+    version="8.3.0"
 )
 
 INSTRUMENTS = {
@@ -40,7 +40,6 @@ INDICATOR_CONFIG = {
     "RSI": 14,
     "MACD": {"fast": 12, "slow": 26, "signal": 9},
     "BOLLINGER_BANDS": {"period": 20, "standard_deviations": 2},
-    "VWAP": "Current trading session; requires volume",
     "ATR": 14,
     "SUPPORT_RESISTANCE": {"lookback": 20},
     "CANDLESTICK_PATTERNS": [
@@ -167,7 +166,7 @@ def upstox_headers():
     return {
         "Accept": "application/json",
         "Authorization": "Bearer " + token,
-        "User-Agent": "NIFTY-AI-PRO/8.2.0"
+        "User-Agent": "NIFTY-AI-PRO/8.3.0"
     }
 
 
@@ -387,43 +386,6 @@ def bollinger_bands(values, period=20, deviations=2):
     }
 
 
-def calculate_vwap(candles):
-    # VWAP is calculated for the latest trading session only.
-    if not candles:
-        return None
-
-    latest_timestamp = candles[-1].timestamp
-    if not latest_timestamp:
-        session_candles = candles
-    else:
-        try:
-            latest_dt = datetime.fromisoformat(latest_timestamp.replace("Z", "+00:00"))
-            if latest_dt.tzinfo is None:
-                latest_dt = latest_dt.replace(tzinfo=IST)
-            latest_date = latest_dt.astimezone(IST).date()
-            session_candles = []
-            for candle in candles:
-                if not candle.timestamp:
-                    continue
-                dt = datetime.fromisoformat(candle.timestamp.replace("Z", "+00:00"))
-                if dt.tzinfo is None:
-                    dt = dt.replace(tzinfo=IST)
-                if dt.astimezone(IST).date() == latest_date:
-                    session_candles.append(candle)
-        except (ValueError, TypeError):
-            session_candles = candles
-
-    total_volume = sum(c.volume for c in session_candles)
-    if total_volume <= 0:
-        return None
-
-    weighted_total = sum(
-        ((c.high + c.low + c.close) / 3) * c.volume
-        for c in session_candles
-    )
-    return weighted_total / total_volume
-
-
 def atr_value(candles, period=14):
     if len(candles) <= period:
         return None
@@ -517,18 +479,19 @@ def calculate_all_indicators(candles):
         raise ValueError("No candle data supplied.")
 
     closes = [c.close for c in candles]
+    ema_values = {}
+    for period in [9, 21, 50, 200]:
+        values = ema_series(closes, period)
+        ema_values[str(period)] = values[-1] if values else None
+
     return {
         "candle_count": len(candles),
         "current_close": closes[-1],
         "SMA": {str(p): sma(closes, p) for p in [20, 50, 200]},
-        "EMA": {
-            str(p): (ema_series(closes, p)[-1] if ema_series(closes, p) else None)
-            for p in [9, 21, 50, 200]
-        },
+        "EMA": ema_values,
         "RSI_14": rsi(closes, 14),
         "MACD": macd(closes),
         "BOLLINGER_BANDS": bollinger_bands(closes),
-        "VWAP": calculate_vwap(candles),
         "ATR_14": atr_value(candles, 14),
         "SUPPORT_RESISTANCE": support_resistance(candles),
         "CANDLESTICK_PATTERNS": candlestick_patterns(candles),
@@ -539,107 +502,157 @@ def calculate_all_indicators(candles):
 # ---------------- RULE-BASED PAPER SIGNAL ----------------
 
 def calculate_signal(indicators, candles, current_price):
-    sma_values = indicators["SMA"]
-    ema_values = indicators["EMA"]
-    rsi_value = indicators["RSI_14"]
-    macd_value = indicators["MACD"]
-    vwap_value = indicators["VWAP"]
+    """
+    Rule-based PAPER_ANALYSIS only.
+    Nine groups: SMA, EMA, RSI, MACD, Bollinger Bands, ATR,
+    Support/Resistance, Candlestick Patterns, Breakout/Breakdown.
+    ATR is used for volatility/risk sizing, not as a directional vote.
+    """
+    sma_values = indicators.get("SMA") or {}
+    ema_values = indicators.get("EMA") or {}
+    rsi_value = indicators.get("RSI_14")
+    macd_value = indicators.get("MACD")
+    bands = indicators.get("BOLLINGER_BANDS")
+    atr = indicators.get("ATR_14")
+    levels = indicators.get("SUPPORT_RESISTANCE")
+    breakout = indicators.get("BREAKOUT_BREAKDOWN") or {}
+    patterns = indicators.get("CANDLESTICK_PATTERNS") or []
 
     required = [
         sma_values.get("20"), sma_values.get("50"), sma_values.get("200"),
         ema_values.get("9"), ema_values.get("21"),
-        rsi_value, macd_value, vwap_value, indicators.get("ATR_14")
+        rsi_value, macd_value, bands, atr, levels
     ]
-    if any(value is None for value in required):
+    if any(value is None for value in required) or atr <= 0:
         return {
             "signal": "HOLD",
             "score": 0,
             "confidence_percent": 0,
-            "reasons": ["Insufficient historical or volume data"],
+            "indicator_groups_used": 9,
+            "reasons": ["Waiting for complete data from the 9 indicator groups"],
             "entry_price": None,
             "target_1": None,
             "target_2": None,
             "stop_loss": None,
-            "status": "WAITING_FOR_COMPLETE_INDICATOR_DATA"
+            "status": "WAITING_FOR_COMPLETE_INDICATOR_DATA",
+            "signal_type": "RULE_BASED_NOT_AI_PREDICTION"
         }
 
     score = 0
     reasons = []
+    group_results = {}
 
-    if ema_values["9"] > ema_values["21"]:
-        score += 1
-        reasons.append("EMA 9 above EMA 21")
-    elif ema_values["9"] < ema_values["21"]:
-        score -= 1
-        reasons.append("EMA 9 below EMA 21")
-
+    # 1. SMA trend group
+    sma_score = 0
     if sma_values["20"] > sma_values["50"]:
-        score += 1
-        reasons.append("SMA 20 above SMA 50")
+        sma_score += 1
     elif sma_values["20"] < sma_values["50"]:
-        score -= 1
-        reasons.append("SMA 20 below SMA 50")
-
+        sma_score -= 1
     if sma_values["50"] > sma_values["200"]:
-        score += 1
-        reasons.append("SMA 50 above SMA 200")
+        sma_score += 1
     elif sma_values["50"] < sma_values["200"]:
-        score -= 1
-        reasons.append("SMA 50 below SMA 200")
+        sma_score -= 1
+    sma_vote = 1 if sma_score > 0 else (-1 if sma_score < 0 else 0)
+    score += sma_vote
+    group_results["SMA"] = sma_vote
+    if sma_vote:
+        reasons.append("SMA trend is bullish" if sma_vote > 0 else "SMA trend is bearish")
 
-    if 55 <= rsi_value < 70:
-        score += 1
-        reasons.append("RSI bullish momentum")
-    elif 30 < rsi_value <= 45:
-        score -= 1
-        reasons.append("RSI bearish momentum")
+    # 2. EMA trend group
+    ema_vote = 1 if ema_values["9"] > ema_values["21"] else (
+        -1 if ema_values["9"] < ema_values["21"] else 0
+    )
+    score += ema_vote
+    group_results["EMA"] = ema_vote
+    if ema_vote:
+        reasons.append("EMA 9/21 bullish crossover bias" if ema_vote > 0 else "EMA 9/21 bearish crossover bias")
+
+    # 3. RSI momentum group
+    rsi_vote = 1 if 55 <= rsi_value < 70 else (
+        -1 if 30 < rsi_value <= 45 else 0
+    )
+    score += rsi_vote
+    group_results["RSI"] = rsi_vote
+    if rsi_vote:
+        reasons.append("RSI bullish momentum" if rsi_vote > 0 else "RSI bearish momentum")
     elif rsi_value >= 70:
         reasons.append("RSI overbought caution")
     elif rsi_value <= 30:
         reasons.append("RSI oversold caution")
 
-    if macd_value["histogram"] > 0 and macd_value["macd"] > macd_value["signal"]:
-        score += 1
-        reasons.append("MACD bullish")
-    elif macd_value["histogram"] < 0 and macd_value["macd"] < macd_value["signal"]:
-        score -= 1
-        reasons.append("MACD bearish")
+    # 4. MACD momentum group
+    macd_vote = 1 if (
+        macd_value["histogram"] > 0 and macd_value["macd"] > macd_value["signal"]
+    ) else (-1 if (
+        macd_value["histogram"] < 0 and macd_value["macd"] < macd_value["signal"]
+    ) else 0)
+    score += macd_vote
+    group_results["MACD"] = macd_vote
+    if macd_vote:
+        reasons.append("MACD bullish" if macd_vote > 0 else "MACD bearish")
 
-    if current_price > vwap_value:
-        score += 1
-        reasons.append("Price above session VWAP")
-    elif current_price < vwap_value:
-        score -= 1
-        reasons.append("Price below session VWAP")
+    # 5. Bollinger Bands group
+    middle = bands["middle"]
+    upper = bands["upper"]
+    lower = bands["lower"]
+    bb_vote = 1 if current_price > middle else (-1 if current_price < middle else 0)
+    if current_price >= upper or current_price <= lower:
+        bb_vote = 0  # Extreme band touches are caution, not an automatic trade vote.
+        reasons.append("Price at/exceeding Bollinger outer band; caution")
+    score += bb_vote
+    group_results["BOLLINGER_BANDS"] = bb_vote
+    if bb_vote:
+        reasons.append("Price above Bollinger middle band" if bb_vote > 0 else "Price below Bollinger middle band")
 
-    breakout = indicators["BREAKOUT_BREAKDOWN"]
-    if breakout.get("breakout"):
-        score += 1
-        reasons.append("Closing-price breakout")
-    elif breakout.get("breakdown"):
-        score -= 1
-        reasons.append("Closing-price breakdown")
+    # 6. ATR volatility/risk group (non-directional; controls target/stop sizing)
+    group_results["ATR"] = "RISK_SIZING_ONLY"
+    reasons.append("ATR volatility used for paper target/stop sizing")
 
-    patterns = indicators["CANDLESTICK_PATTERNS"]
+    # 7. Support/Resistance group
+    support = levels["support"]
+    resistance = levels["resistance"]
+    proximity = max(atr * 0.25, 0.01)
+    sr_vote = 0
+    if current_price <= support + proximity:
+        sr_vote = 1
+        reasons.append("Price is near support")
+    elif current_price >= resistance - proximity:
+        sr_vote = -1
+        reasons.append("Price is near resistance")
+    score += sr_vote
+    group_results["SUPPORT_RESISTANCE"] = sr_vote
+
+    # 8. Candlestick pattern group
+    candle_vote = 0
     if "BULLISH_ENGULFING" in patterns or "HAMMER" in patterns:
-        score += 1
-        reasons.append("Bullish candle pattern")
+        candle_vote += 1
     if "BEARISH_ENGULFING" in patterns:
-        score -= 1
-        reasons.append("Bearish candle pattern")
+        candle_vote -= 1
+    candle_vote = max(-1, min(1, candle_vote))
+    score += candle_vote
+    group_results["CANDLESTICK_PATTERNS"] = candle_vote
+    if candle_vote:
+        reasons.append("Bullish candlestick pattern" if candle_vote > 0 else "Bearish candlestick pattern")
 
-    # Strong threshold; otherwise stay neutral.
-    if score >= 5:
+    # 9. Breakout/Breakdown group
+    breakout_vote = 1 if breakout.get("breakout") else (
+        -1 if breakout.get("breakdown") else 0
+    )
+    score += breakout_vote
+    group_results["BREAKOUT_BREAKDOWN"] = breakout_vote
+    if breakout_vote:
+        reasons.append("Price breakout detected" if breakout_vote > 0 else "Price breakdown detected")
+
+    # Require agreement across several independent groups; otherwise HOLD.
+    if score >= 4:
         signal = "BUY"
-    elif score <= -5:
+    elif score <= -4:
         signal = "SELL"
     else:
         signal = "HOLD"
 
-    atr = indicators["ATR_14"]
     entry = float(current_price)
     target_1 = target_2 = stop_loss = None
-
     if signal == "BUY":
         stop_loss = entry - atr
         target_1 = entry + (1.5 * atr)
@@ -654,6 +667,8 @@ def calculate_signal(indicators, candles, current_price):
         "signal": signal,
         "score": score,
         "confidence_percent": confidence,
+        "indicator_groups_used": 9,
+        "group_votes": group_results,
         "reasons": reasons,
         "entry_price": entry if signal != "HOLD" else None,
         "target_1": target_1,
@@ -661,7 +676,8 @@ def calculate_signal(indicators, candles, current_price):
         "stop_loss": stop_loss,
         "atr_14": atr,
         "status": "PAPER_ANALYSIS_ONLY",
-        "signal_type": "RULE_BASED_NOT_AI_PREDICTION"
+        "signal_type": "RULE_BASED_NOT_AI_PREDICTION",
+        "note": "Confidence is a rule-score strength, not a statistical probability."
     }
 
 
@@ -669,14 +685,14 @@ def calculate_signal(indicators, candles, current_price):
 
 @app.get("/")
 def home():
-    return {"app": "NIFTY AI PRO", "version": "8.2.0", "status": "running"}
+    return {"app": "NIFTY AI PRO", "version": "8.3.0", "status": "running"}
 
 
 @app.get("/health")
 def health():
     return {
         "status": "healthy",
-        "version": "8.2.0",
+        "version": "8.3.0",
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
 
@@ -708,6 +724,7 @@ def signals():
         "live_data": True,
         "engine": "MULTI_INDICATOR_RULE_BASED",
         "indicators": list(INDICATOR_CONFIG.keys()),
+        "indicator_groups_used": 9,
         "message": "Live quote, candle and analysis endpoints available."
     }
 
@@ -716,7 +733,7 @@ def signals():
 def market_data(market: str):
     return {
         "app": "NIFTY AI PRO",
-        "version": "8.2.0",
+        "version": "8.3.0",
         "status": "success",
         "data": fetch_upstox_quote(market)
     }
@@ -728,7 +745,7 @@ def market_candles(market: str, timeframe: str):
     candles = fetch_upstox_candles(market_name, timeframe_name)
     return {
         "app": "NIFTY AI PRO",
-        "version": "8.2.0",
+        "version": "8.3.0",
         "status": "success",
         "market": market_name,
         "timeframe": timeframe_name,
@@ -761,7 +778,7 @@ def market_analysis(market: str, timeframe: str):
 
     return {
         "app": "NIFTY AI PRO",
-        "version": "8.2.0",
+        "version": "8.3.0",
         "status": "success",
         "market": market_name,
         "timeframe": timeframe_name,
@@ -784,7 +801,7 @@ def market_signal(market: str, timeframe: str):
     if len(candles) < 200:
         return {
             "app": "NIFTY AI PRO",
-            "version": "8.2.0",
+            "version": "8.3.0",
             "market": market_name,
             "timeframe": timeframe_name,
             "live_data": True,
@@ -814,7 +831,7 @@ def market_signal(market: str, timeframe: str):
 
     return {
         "app": "NIFTY AI PRO",
-        "version": "8.2.0",
+        "version": "8.3.0",
         "status": "success",
         "market": market_name,
         "timeframe": timeframe_name,
@@ -902,6 +919,7 @@ def signal_history(
 def indicators():
     return {
         "engine": "MULTI_INDICATOR_RULE_BASED",
+        "indicator_groups_used": 9,
         "markets": list(INSTRUMENTS.keys()),
         "timeframes": TIMEFRAMES,
         "indicators": INDICATOR_CONFIG,
