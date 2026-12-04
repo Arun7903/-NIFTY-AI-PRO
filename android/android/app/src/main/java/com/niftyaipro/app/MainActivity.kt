@@ -61,6 +61,12 @@ class MainActivity : Activity() {
     private lateinit var chart: CandleChartView
     private lateinit var refreshButton: TextView
     private lateinit var instrumentsCard: LinearLayout
+    private lateinit var reportTabs: LinearLayout
+    private lateinit var reportList: LinearLayout
+    private lateinit var reportStatus: TextView
+    private var selectedReportTab = "ACTIVE"
+    private var signalHistory = JSONArray()
+    private var reportLoading = false
 
     private val indicatorRows = linkedMapOf<String, TextView>()
     private val handler = Handler(Looper.getMainLooper())
@@ -100,6 +106,7 @@ class MainActivity : Activity() {
         checkBackend()
         fetchSectionLists()
         fetchAll()
+        loadSignalHistory()
         handler.postDelayed(autoRefresh, 30000L)
     }
 
@@ -299,6 +306,25 @@ class MainActivity : Activity() {
         space(chartCard, 8)
         addFullWidth(chartCard, makeText("GREEN: CLOSE ≥ OPEN  |  RED: CLOSE < OPEN", 10f, muted, true))
         addFullWidth(root, chartCard)
+
+        // REPORT: separate signal history tabs
+        heading("REPORT")
+        val reportCard = cardLayout()
+        reportStatus = makeText("Loading signal history...", 11f, yellow, true)
+        addFullWidth(reportCard, reportStatus)
+        space(reportCard, 8)
+        reportTabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        addFullWidth(reportCard, reportTabs)
+        space(reportCard, 10)
+        reportList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        addFullWidth(reportCard, reportList)
+        val reportRefresh = actionButton("REFRESH REPORT")
+        reportRefresh.setOnClickListener { loadSignalHistory() }
+        space(reportCard, 8)
+        addFullWidth(reportCard, reportRefresh, 42)
+        addFullWidth(root, reportCard)
+        buildReportTabs()
+        renderReport()
 
         space(root, 15)
         addFullWidth(root, makeText(
@@ -779,6 +805,119 @@ class MainActivity : Activity() {
                 } else {
                     candleStatus.text = "● CHART UNAVAILABLE: $error"
                     candleStatus.setTextColor(red)
+                }
+            }
+        }
+    }
+
+    private fun buildReportTabs() {
+        if (!::reportTabs.isInitialized) return
+        reportTabs.removeAllViews()
+        val tabs = listOf(
+            Triple("ACTIVE", "🟢 ACTIVE", green),
+            Triple("COMPLETED", "✅ COMPLETED", blue),
+            Triple("SUPERSEDED", "🔁 SUPERSEDED", yellow)
+        )
+        tabs.forEach { (key, label, tint) ->
+            val tab = makeText(label, 9f, white, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(12), dp(4), dp(12))
+                background = rounded(if (selectedReportTab == key) tint else Color.rgb(31, 45, 68), 9)
+                setOnClickListener {
+                    selectedReportTab = key
+                    buildReportTabs()
+                    renderReport()
+                }
+            }
+            reportTabs.addView(tab, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
+                marginEnd = dp(4)
+            })
+        }
+    }
+
+    private fun loadSignalHistory() {
+        if (reportLoading) return
+        reportLoading = true
+        if (::reportStatus.isInitialized) {
+            reportStatus.text = "Loading signal history..."
+            reportStatus.setTextColor(yellow)
+        }
+        thread {
+            var result: JSONArray? = null
+            var errorText = ""
+            try {
+                result = fetchJson("/signal-history?limit=200").optJSONArray("history") ?: JSONArray()
+            } catch (error: Exception) {
+                errorText = error.message ?: "Could not load report"
+            }
+            val loadedResult = result
+            runOnUiThread {
+                reportLoading = false
+                if (loadedResult != null) {
+                    signalHistory = loadedResult
+                    if (::reportStatus.isInitialized) {
+                        reportStatus.text = "● HISTORY LOADED • ${signalHistory.length()} SIGNALS"
+                        reportStatus.setTextColor(green)
+                    }
+                    renderReport()
+                } else if (::reportStatus.isInitialized) {
+                    reportStatus.text = "● REPORT LOAD FAILED: $errorText"
+                    reportStatus.setTextColor(red)
+                    renderReport()
+                }
+            }
+        }
+    }
+
+    private fun renderReport() {
+        if (!::reportList.isInitialized) return
+        reportList.removeAllViews()
+        val filtered = mutableListOf<JSONObject>()
+        for (i in 0 until signalHistory.length()) {
+            val item = signalHistory.optJSONObject(i) ?: continue
+            val status = item.optString("status", "").uppercase(Locale.US)
+            val outcome = item.optString("outcome", "").uppercase(Locale.US)
+            val matches = when (selectedReportTab) {
+                "ACTIVE" -> status == "ACTIVE" || status == "TARGET_1_HIT"
+                "SUPERSEDED" -> status == "SUPERSEDED" || outcome == "SUPERSEDED"
+                else -> status in setOf("TARGET_2_HIT", "STOP_LOSS_HIT", "STOP_AFTER_TARGET_1", "AMBIGUOUS") ||
+                    outcome in setOf("WIN", "WIN_T1", "LOSS", "AMBIGUOUS")
+            }
+            if (matches) filtered.add(item)
+        }
+
+        if (filtered.isEmpty()) {
+            val emptyMessage = when (selectedReportTab) {
+                "ACTIVE" -> "No active signals right now."
+                "COMPLETED" -> "No completed signals yet."
+                else -> "No superseded signals yet."
+            }
+            addFullWidth(reportList, makeText(emptyMessage, 12f, muted).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(20), dp(8), dp(20))
+            })
+            return
+        }
+
+        filtered.forEach { item ->
+            val signal = item.optString("signal", "--").uppercase(Locale.US)
+            val status = item.optString("status", "--").replace('_', ' ')
+            val outcome = item.optString("outcome", "").replace('_', ' ')
+            val marketName = item.optString("market", "--")
+            val tf = item.optString("timeframe", "--")
+            val entry = item.optDouble("entry_price", Double.NaN)
+            val target1 = item.optDouble("target_1", Double.NaN)
+            val target2 = item.optDouble("target_2", Double.NaN)
+            val stop = item.optDouble("stop_loss", Double.NaN)
+            val stamp = item.optString("timestamp", "--").replace('T', ' ').take(19)
+            val signalColor = if (signal == "BUY") green else if (signal == "SELL") red else white
+            val details = "Status: $status${if (outcome.isNotBlank() && outcome != "null") " • $outcome" else ""}\n" +
+                "Entry: ${formatNumber(entry)}  |  T1: ${formatNumber(target1)}  |  T2: ${formatNumber(target2)}  |  SL: ${formatNumber(stop)}\n" +
+                "Time: $stamp"
+            addListLine(reportList, "$signal  •  $marketName  •  $tf", details, signal == "BUY")
+            reportList.getChildAt(reportList.childCount - 2)?.let { line ->
+                (line as? LinearLayout)?.let { container ->
+                    (container.getChildAt(0) as? TextView)?.setTextColor(signalColor)
                 }
             }
         }
