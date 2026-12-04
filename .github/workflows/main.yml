@@ -21,9 +21,10 @@ jobs:
           python-version: "3.11"
 
       - name: Install requirements
-        run: pip install -r requirements.txt
+        run: pip install -r Backend/requirements.txt
 
       - name: Run monitor
+        working-directory: Backend
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
