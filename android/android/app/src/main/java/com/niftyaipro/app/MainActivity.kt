@@ -61,12 +61,6 @@ class MainActivity : Activity() {
     private lateinit var chart: CandleChartView
     private lateinit var refreshButton: TextView
     private lateinit var instrumentsCard: LinearLayout
-    private lateinit var reportTabs: LinearLayout
-    private lateinit var reportList: LinearLayout
-    private lateinit var reportStatus: TextView
-    private var selectedReportTab = "ACTIVE"
-    private var signalHistory = JSONArray()
-    private var reportLoading = false
 
     private val indicatorRows = linkedMapOf<String, TextView>()
     private val handler = Handler(Looper.getMainLooper())
@@ -106,7 +100,6 @@ class MainActivity : Activity() {
         checkBackend()
         fetchSectionLists()
         fetchAll()
-        loadSignalHistory()
         handler.postDelayed(autoRefresh, 30000L)
     }
 
@@ -195,6 +188,13 @@ class MainActivity : Activity() {
 
         backendStatus = makeText("● CHECKING BACKEND...", 12f, yellow, true)
         addFullWidth(root, backendStatus)
+
+        // Single entry point for all signal reports on the dashboard.
+        space(root, 10)
+        val dashboardReportButton = actionButton("📊  SIGNAL REPORT")
+        dashboardReportButton.setOnClickListener { showSignalReport() }
+        addFullWidth(root, dashboardReportButton, 48)
+        space(root, 6)
 
         heading("MARKET CATEGORY")
         categoryRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -307,30 +307,167 @@ class MainActivity : Activity() {
         addFullWidth(chartCard, makeText("GREEN: CLOSE ≥ OPEN  |  RED: CLOSE < OPEN", 10f, muted, true))
         addFullWidth(root, chartCard)
 
-        // REPORT: separate signal history tabs
-        heading("REPORT")
-        val reportCard = cardLayout()
-        reportStatus = makeText("Loading signal history...", 11f, yellow, true)
-        addFullWidth(reportCard, reportStatus)
-        space(reportCard, 8)
-        reportTabs = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        addFullWidth(reportCard, reportTabs)
-        space(reportCard, 10)
-        reportList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        addFullWidth(reportCard, reportList)
-        val reportRefresh = actionButton("REFRESH REPORT")
-        reportRefresh.setOnClickListener { loadSignalHistory() }
-        space(reportCard, 8)
-        addFullWidth(reportCard, reportRefresh, 42)
-        addFullWidth(root, reportCard)
-        buildReportTabs()
-        renderReport()
-
         space(root, 15)
         addFullWidth(root, makeText(
             "Educational paper analysis only • No real orders • No guaranteed predictions",
             10f, muted
         ))
+    }
+
+    override fun onBackPressed() {
+        showDashboard()
+    }
+
+    private fun showSignalReport() {
+        val scroll = ScrollView(this)
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(20), dp(16), dp(24))
+            setBackgroundColor(bg)
+        }
+        scroll.addView(root)
+        setContentView(scroll)
+
+        val back = actionButton("←  BACK TO DASHBOARD")
+        back.setOnClickListener { showDashboard() }
+        addFullWidth(root, back, 46)
+        space(root, 12)
+        addFullWidth(root, makeText("SIGNAL REPORT", 25f, green, true))
+        addFullWidth(root, makeText("Choose a signal list or view overall accuracy", 12f, muted))
+        space(root, 14)
+
+        val content = cardLayout()
+
+        fun reportTab(label: String, icon: String, onClick: () -> Unit) {
+            val button = actionButton("$icon  $label")
+            button.gravity = Gravity.CENTER_VERTICAL
+            button.setPadding(dp(16), dp(12), dp(12), dp(12))
+            button.setOnClickListener {
+                content.removeAllViews()
+                content.addView(makeText("Loading $label...", 13f, yellow, true))
+                onClick()
+            }
+            addFullWidth(root, button, 48)
+            space(root, 9)
+        }
+
+        reportTab("1. ACTIVE SIGNAL", "🟢") { loadSignalHistory(content, "ACTIVE") }
+        reportTab("2. COMPLETE SIGNAL", "🏁") { loadSignalHistory(content, "COMPLETE") }
+        reportTab("3. SUPERSEDED SIGNAL", "🔁") { loadSignalHistory(content, "SUPERSEDED") }
+        reportTab("4. OVERALL SIGNAL REPORT", "📈") { loadOverallAccuracy(content) }
+        addFullWidth(root, content)
+
+        content.addView(makeText("Select a report above to view its details.", 12f, muted))
+    }
+
+    private fun loadSignalHistory(target: LinearLayout, filter: String) {
+        thread {
+            var history: JSONArray? = null
+            var error = ""
+            try {
+                val json = fetchJson("/signal-history?limit=200")
+                if (json.optString("status") != "success") throw Exception("Signal history unavailable")
+                history = json.optJSONArray("history") ?: JSONArray()
+            } catch (e: Exception) {
+                error = e.message ?: "Could not load signal history"
+            }
+            runOnUiThread {
+                target.removeAllViews()
+                if (error.isNotEmpty()) {
+                    target.addView(makeText("Unable to load: $error", 12f, red))
+                    return@runOnUiThread
+                }
+                val rows = history ?: JSONArray()
+                var shown = 0
+                for (i in 0 until rows.length()) {
+                    val item = rows.optJSONObject(i) ?: continue
+                    val status = item.optString("status", "").uppercase(Locale.US)
+                    val outcome = item.optString("outcome", "").uppercase(Locale.US)
+                    val include = when (filter) {
+                        "ACTIVE" -> status == "ACTIVE" || status == "TARGET_1_HIT"
+                        "COMPLETE" -> outcome == "WIN" || outcome == "WIN_T1" || outcome == "LOSS" ||
+                            status == "TARGET_2_HIT" || status == "STOP_LOSS_HIT" || status == "STOP_AFTER_TARGET_1"
+                        "SUPERSEDED" -> status == "SUPERSEDED" || outcome == "SUPERSEDED"
+                        else -> false
+                    }
+                    if (!include) continue
+                    shown++
+                    val signal = item.optString("signal", "--")
+                    val signalColor = if (signal == "BUY") green else red
+                    val entry = item.optDouble("entry_price", Double.NaN)
+                    val t1 = item.optDouble("target_1", Double.NaN)
+                    val t2 = item.optDouble("target_2", Double.NaN)
+                    val sl = item.optDouble("stop_loss", Double.NaN)
+                    val current = item.optDouble("current_price", Double.NaN)
+                    val details = "${item.optString("market", "--")} • ${item.optString("timeframe", "--")}\n" +
+                        "Signal: $signal    Status: $status\nOutcome: ${if (outcome.isBlank() || outcome == "null") "PENDING" else outcome}\n" +
+                        "Entry: ${formatNumber(entry)}   Current: ${formatNumber(current)}\n" +
+                        "Target 1: ${formatNumber(t1)}   Target 2: ${formatNumber(t2)}\n" +
+                        "Stop Loss: ${formatNumber(sl)}\nTime: ${item.optString("timestamp", "--")}"
+                    val itemCard = cardLayout()
+                    itemCard.addView(makeText("$signal  •  $status", 14f, signalColor, true))
+                    space(itemCard, 5)
+                    itemCard.addView(makeText(details, 11f, white))
+                    space(target, 9)
+                    addFullWidth(target, itemCard)
+                }
+                if (shown == 0) target.addView(makeText("No ${filter.lowercase(Locale.US)} signals found.", 13f, muted))
+            }
+        }
+    }
+
+    private fun loadOverallAccuracy(target: LinearLayout) {
+        thread {
+            var data: JSONObject? = null
+            var error = ""
+            try {
+                val json = fetchJson("/signal-accuracy")
+                if (json.optString("status") != "success") throw Exception("Accuracy report unavailable")
+                data = json.optJSONObject("accuracy") ?: JSONObject()
+            } catch (e: Exception) {
+                error = e.message ?: "Could not load accuracy report"
+            }
+            runOnUiThread {
+                target.removeAllViews()
+                if (error.isNotEmpty()) {
+                    target.addView(makeText("Unable to load: $error", 12f, red))
+                    return@runOnUiThread
+                }
+                val report = data ?: JSONObject()
+                var total = 0
+                var wins = 0
+                var losses = 0
+                var active = 0
+                var superseded = 0
+                var ambiguous = 0
+                var t1 = 0
+                var t2 = 0
+                listOf("BUY", "SELL").forEach { direction ->
+                    val item = report.optJSONObject(direction) ?: JSONObject()
+                    total += item.optInt("total_saved")
+                    wins += item.optInt("wins")
+                    losses += item.optInt("losses")
+                    active += item.optInt("active")
+                    superseded += item.optInt("superseded")
+                    ambiguous += item.optInt("ambiguous")
+                    t1 += item.optInt("target_1_hits")
+                    t2 += item.optInt("target_2_hits")
+                }
+                val resolved = wins + losses
+                val accuracy = if (resolved > 0) String.format(Locale.US, "%.2f%%", wins * 100.0 / resolved) else "Not available yet"
+                target.addView(makeText("OVERALL ACCURACY", 18f, green, true))
+                space(target, 8)
+                target.addView(makeText(accuracy, 30f, green, true))
+                target.addView(makeText("Wins ÷ (Wins + Losses). Active, ambiguous and superseded signals are excluded.", 11f, muted))
+                space(target, 14)
+                val summary = "Total saved signals: $total\nWins: $wins\nLosses: $losses\nResolved signals: $resolved\n" +
+                    "Active signals: $active\nSuperseded signals: $superseded\nAmbiguous signals: $ambiguous\n" +
+                    "Target 1 hits: $t1\nTarget 2 hits: $t2"
+                target.addView(makeText(summary, 13f, white))
+                space(target, 10)
+                target.addView(makeText("Accuracy is calculated from recorded paper-analysis outcomes; it does not predict future results.", 11f, muted))
+            }
+        }
     }
 
     private fun buildCategoryButtons() {
@@ -805,119 +942,6 @@ class MainActivity : Activity() {
                 } else {
                     candleStatus.text = "● CHART UNAVAILABLE: $error"
                     candleStatus.setTextColor(red)
-                }
-            }
-        }
-    }
-
-    private fun buildReportTabs() {
-        if (!::reportTabs.isInitialized) return
-        reportTabs.removeAllViews()
-        val tabs = listOf(
-            Triple("ACTIVE", "🟢 ACTIVE", green),
-            Triple("COMPLETED", "✅ COMPLETED", blue),
-            Triple("SUPERSEDED", "🔁 SUPERSEDED", yellow)
-        )
-        tabs.forEach { (key, label, tint) ->
-            val tab = makeText(label, 9f, white, true).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(4), dp(12), dp(4), dp(12))
-                background = rounded(if (selectedReportTab == key) tint else Color.rgb(31, 45, 68), 9)
-                setOnClickListener {
-                    selectedReportTab = key
-                    buildReportTabs()
-                    renderReport()
-                }
-            }
-            reportTabs.addView(tab, LinearLayout.LayoutParams(0, dp(44), 1f).apply {
-                marginEnd = dp(4)
-            })
-        }
-    }
-
-    private fun loadSignalHistory() {
-        if (reportLoading) return
-        reportLoading = true
-        if (::reportStatus.isInitialized) {
-            reportStatus.text = "Loading signal history..."
-            reportStatus.setTextColor(yellow)
-        }
-        thread {
-            var result: JSONArray? = null
-            var errorText = ""
-            try {
-                result = fetchJson("/signal-history?limit=200").optJSONArray("history") ?: JSONArray()
-            } catch (error: Exception) {
-                errorText = error.message ?: "Could not load report"
-            }
-            val loadedResult = result
-            runOnUiThread {
-                reportLoading = false
-                if (loadedResult != null) {
-                    signalHistory = loadedResult
-                    if (::reportStatus.isInitialized) {
-                        reportStatus.text = "● HISTORY LOADED • ${signalHistory.length()} SIGNALS"
-                        reportStatus.setTextColor(green)
-                    }
-                    renderReport()
-                } else if (::reportStatus.isInitialized) {
-                    reportStatus.text = "● REPORT LOAD FAILED: $errorText"
-                    reportStatus.setTextColor(red)
-                    renderReport()
-                }
-            }
-        }
-    }
-
-    private fun renderReport() {
-        if (!::reportList.isInitialized) return
-        reportList.removeAllViews()
-        val filtered = mutableListOf<JSONObject>()
-        for (i in 0 until signalHistory.length()) {
-            val item = signalHistory.optJSONObject(i) ?: continue
-            val status = item.optString("status", "").uppercase(Locale.US)
-            val outcome = item.optString("outcome", "").uppercase(Locale.US)
-            val matches = when (selectedReportTab) {
-                "ACTIVE" -> status == "ACTIVE" || status == "TARGET_1_HIT"
-                "SUPERSEDED" -> status == "SUPERSEDED" || outcome == "SUPERSEDED"
-                else -> status in setOf("TARGET_2_HIT", "STOP_LOSS_HIT", "STOP_AFTER_TARGET_1", "AMBIGUOUS") ||
-                    outcome in setOf("WIN", "WIN_T1", "LOSS", "AMBIGUOUS")
-            }
-            if (matches) filtered.add(item)
-        }
-
-        if (filtered.isEmpty()) {
-            val emptyMessage = when (selectedReportTab) {
-                "ACTIVE" -> "No active signals right now."
-                "COMPLETED" -> "No completed signals yet."
-                else -> "No superseded signals yet."
-            }
-            addFullWidth(reportList, makeText(emptyMessage, 12f, muted).apply {
-                gravity = Gravity.CENTER
-                setPadding(dp(8), dp(20), dp(8), dp(20))
-            })
-            return
-        }
-
-        filtered.forEach { item ->
-            val signal = item.optString("signal", "--").uppercase(Locale.US)
-            val status = item.optString("status", "--").replace('_', ' ')
-            val outcome = item.optString("outcome", "").replace('_', ' ')
-            val marketName = item.optString("market", "--")
-            val tf = item.optString("timeframe", "--")
-            val entry = item.optDouble("entry_price", Double.NaN)
-            val target1 = item.optDouble("target_1", Double.NaN)
-            val target2 = item.optDouble("target_2", Double.NaN)
-            val stop = item.optDouble("stop_loss", Double.NaN)
-            val stamp = item.optString("timestamp", "--").replace('T', ' ').take(19)
-            val signalColor = if (signal == "BUY") green else if (signal == "SELL") red else white
-            val details = "Status: $status${if (outcome.isNotBlank() && outcome != "null") " • $outcome" else ""}\n" +
-                "Entry: ${formatNumber(entry)}  |  T1: ${formatNumber(target1)}  |  T2: ${formatNumber(target2)}  |  SL: ${formatNumber(stop)}\n" +
-                "Time: $stamp"
-            addListLine(reportList, "$signal  •  $marketName  •  $tf", details, signal == "BUY")
-            reportList.getChildAt(reportList.childCount - 2)?.let { line ->
-                (line as? LinearLayout)?.let { container ->
-                    (container.getChildAt(0) as? TextView)?.setTextColor(signalColor)
                 }
             }
         }
