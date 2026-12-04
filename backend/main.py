@@ -482,7 +482,11 @@ def fetch_candles(instrument, timeframe):
     tf = validate_timeframe(timeframe)
     interval = TIMEFRAMES[tf]
     today = datetime.now(IST).date()
-    from_date = today - timedelta(days=28)
+
+    # SMA 200 on 1-hour candles needs a wider history window.
+    lookback_days = 120 if interval == "60" else 28
+    from_date = today - timedelta(days=lookback_days)
+
     key = quote(instrument["instrument_key"], safe="")
     historical_url = (
         "https://api.upstox.com/v3/historical-candle/"
@@ -508,14 +512,20 @@ def fetch_candles(instrument, timeframe):
                         or high < low or high < max(op, close_price)
                         or low > min(op, close_price) or volume < 0):
                     continue
-                candle = {
-                    "timestamp": str(row[0]), "open": op, "high": high,
+                timestamp = str(row[0])
+                if _candle_dt(timestamp) is None:
+                    continue
+                merged[timestamp] = {
+                    "timestamp": timestamp, "open": op, "high": high,
                     "low": low, "close": close_price, "volume": volume
                 }
-                merged[candle["timestamp"]] = candle
             except (ValueError, TypeError, IndexError):
                 continue
-    return [merged[k] for k in sorted(merged)]
+
+    return sorted(
+        merged.values(),
+        key=lambda candle: _candle_dt(candle["timestamp"])
+    )
 
 
 # ---------------- INDICATORS: NINE GROUPS, NO VWAP ----------------
@@ -1700,12 +1710,13 @@ def configured_monitor_markets():
 
 
 def run_monitor_cycle():
-    """One scan. Run this in a dedicated Render Background Worker."""
+    """Run one scheduled paper-analysis scan; intended for GitHub Actions."""
     initialize_database()
     try:
         cleanup_expired_history()
     except Exception:
         logger.exception("Scheduled retention cleanup failed.")
+
     results = []
     for market in configured_monitor_markets():
         for timeframe in TIMEFRAMES:
@@ -1717,6 +1728,15 @@ def run_monitor_cycle():
                     results.append({
                         "market": market, "timeframe": timeframe,
                         "status": "NO_COMPLETED_CANDLES"
+                    })
+                    continue
+
+                if len(candles) < 200:
+                    results.append({
+                        "market": market, "timeframe": timeframe,
+                        "status": "WAITING_FOR_200_CANDLES",
+                        "completed_candles": len(candles),
+                        "minimum_required": 200
                     })
                     continue
 
@@ -1740,7 +1760,8 @@ def run_monitor_cycle():
                 results.append({
                     "market": market, "timeframe": timeframe,
                     "status": save_status, "signal": analysis.get("signal"),
-                    "signal_id": saved_id
+                    "signal_id": saved_id,
+                    "completed_candles": len(candles)
                 })
             except Exception as error:
                 logger.exception("Monitor failed for %s %s", market, timeframe)
