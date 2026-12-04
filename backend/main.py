@@ -4,6 +4,7 @@ import gzip
 import logging
 import math
 import time
+import sys
 from datetime import datetime, timezone, timedelta, date
 from zoneinfo import ZoneInfo
 from urllib.parse import quote
@@ -15,7 +16,7 @@ import psycopg
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-# NIFTY AI PRO 9.1.0
+# NIFTY AI PRO 9.2.0
 # Educational PAPER_ANALYSIS only. No order placement is implemented.
 
 logging.basicConfig(level=logging.INFO)
@@ -25,10 +26,10 @@ IST = ZoneInfo("Asia/Kolkata")
 app = FastAPI(
     title="NIFTY AI PRO",
     description="Index, equity and commodity market data with educational paper-analysis",
-    version="9.1.0"
+    version="9.2.0"
 )
 
-TIMEFRAMES = {"5 MIN": "5", "15 MIN": "15"}
+TIMEFRAMES = {"5 MIN": "5", "15 MIN": "15", "30 MIN": "30", "1 HOUR": "60"}
 
 INDEX_INSTRUMENTS = {
     "NIFTY 50": "NSE_INDEX|Nifty 50",
@@ -126,9 +127,11 @@ def initialize_database():
                     ADD COLUMN IF NOT EXISTS target_2_hit_at TIMESTAMPTZ,
                     ADD COLUMN IF NOT EXISTS stop_loss_hit_at TIMESTAMPTZ,
                     ADD COLUMN IF NOT EXISTS last_checked_at TIMESTAMPTZ,
-                    ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ
+                    ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ,
+                    ADD COLUMN IF NOT EXISTS candle_timestamp TIMESTAMPTZ
                 """)
                 cur.execute("CREATE INDEX IF NOT EXISTS idx_ai_signal_active ON ai_signal_history (market, timeframe, status, created_at)")
+                cur.execute("CREATE INDEX IF NOT EXISTS idx_ai_signal_candle ON ai_signal_history (market, timeframe, candle_timestamp)")
         logger.info("Database initialized.")
     except Exception:
         logger.exception("Database initialization failed. API can still serve market data.")
@@ -164,7 +167,7 @@ def normalize_market(value):
 def validate_timeframe(timeframe):
     tf = clean_text(timeframe).upper()
     if tf not in TIMEFRAMES:
-        raise HTTPException(status_code=400, detail="Use 5 MIN or 15 MIN.")
+        raise HTTPException(status_code=400, detail="Use 5 MIN, 15 MIN, 30 MIN or 1 HOUR.")
     return tf
 
 
@@ -177,14 +180,14 @@ def upstox_headers():
     return {
         "Accept": "application/json",
         "Authorization": "Bearer " + token,
-        "User-Agent": "NIFTY-AI-PRO/9.1.0 (market-data client)"
+        "User-Agent": "NIFTY-AI-PRO/9.2.0 (market-data client)"
     }
 
 
 def http_get_bytes(url, headers=None, timeout=35):
     request = Request(url, headers=headers or {
         "Accept": "*/*",
-        "User-Agent": "NIFTY-AI-PRO/9.1.0 (instrument-master client)"
+        "User-Agent": "NIFTY-AI-PRO/9.2.0 (instrument-master client)"
     }, method="GET")
     try:
         with urlopen(request, timeout=timeout) as response:
@@ -755,7 +758,7 @@ def _price_close(a, b):
     return abs(float(a)-float(b)) <= max(abs(float(a))*0.0005, 0.01)
 
 
-def save_ai_signal(market, timeframe, analysis, current_price):
+def save_ai_signal(market, timeframe, analysis, current_price, candle_timestamp=None):
     # HOLD is intentionally never stored.
     direction = analysis.get("signal")
     if direction not in ("BUY", "SELL"): return None
@@ -763,6 +766,11 @@ def save_ai_signal(market, timeframe, analysis, current_price):
     if any(v is None for v in (entry, t1, t2, sl)): return None
     with get_db_connection() as conn:
         with conn.cursor() as cur:
+            if candle_timestamp:
+                cur.execute("SELECT id FROM ai_signal_history WHERE market=%s AND timeframe=%s AND candle_timestamp=%s LIMIT 1", (market, timeframe, candle_timestamp))
+                already = cur.fetchone()
+                if already:
+                    return already[0]
             cur.execute("""SELECT id, signal_type, entry_price, target_1, target_2, stop_loss
                 FROM ai_signal_history WHERE market=%s AND timeframe=%s AND status IN ('ACTIVE','TARGET_1_HIT')
                 ORDER BY created_at DESC LIMIT 1 FOR UPDATE""", (market, timeframe))
@@ -772,9 +780,9 @@ def save_ai_signal(market, timeframe, analysis, current_price):
                 if same: return old[0]
                 cur.execute("UPDATE ai_signal_history SET status='SUPERSEDED', outcome='SUPERSEDED', closed_at=NOW(), last_checked_at=NOW() WHERE id=%s", (old[0],))
             cur.execute("""INSERT INTO ai_signal_history
-                (market,timeframe,signal_type,entry_price,target_1,target_2,stop_loss,current_price,source,status)
-                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'AI','ACTIVE') RETURNING id""",
-                (market,timeframe,direction,entry,t1,t2,sl,current_price))
+                (market,timeframe,signal_type,entry_price,target_1,target_2,stop_loss,current_price,source,status,candle_timestamp)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s,'AI','ACTIVE',%s) RETURNING id""",
+                (market,timeframe,direction,entry,t1,t2,sl,current_price,candle_timestamp))
             return cur.fetchone()[0]
 
 
@@ -819,6 +827,15 @@ def get_market_bundle(market, timeframe):
     instrument = resolve_instrument(market)
     tf = validate_timeframe(timeframe)
     candles = fetch_candles(instrument, tf)
+    # Exclude the still-forming candle: a signal is evaluated only after candle close.
+    interval_minutes = int(TIMEFRAMES[tf])
+    now_utc = datetime.now(timezone.utc)
+    completed = []
+    for candle in candles:
+        candle_start = _candle_dt(candle.get("timestamp"))
+        if candle_start and candle_start + timedelta(minutes=interval_minutes) <= now_utc:
+            completed.append(candle)
+    candles = completed
     if len(candles) < 200:
         return instrument, candles, None, None, {
             "signal": "HOLD",
@@ -841,13 +858,13 @@ def get_market_bundle(market, timeframe):
 
 @app.get("/")
 def home():
-    return {"app": "NIFTY AI PRO", "version": "9.1.0", "status": "running",
+    return {"app": "NIFTY AI PRO", "version": "9.2.0", "status": "running",
             "mode": "PAPER_ANALYSIS_ONLY"}
 
 
 @app.get("/health")
 def health():
-    return {"status": "healthy", "version": "9.1.0",
+    return {"status": "healthy", "version": "9.2.0",
             "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
@@ -905,7 +922,7 @@ def signals():
 def market_data(market: str):
     instrument = resolve_instrument(market)
     return {
-        "app": "NIFTY AI PRO", "version": "9.1.0",
+        "app": "NIFTY AI PRO", "version": "9.2.0",
         "status": "success", "data": quote_for_instrument(instrument)
     }
 
@@ -916,7 +933,7 @@ def market_candles(market: str, timeframe: str):
     tf = validate_timeframe(timeframe)
     candles = fetch_candles(instrument, tf)
     return {
-        "app": "NIFTY AI PRO", "version": "9.1.0",
+        "app": "NIFTY AI PRO", "version": "9.2.0",
         "status": "success", "market": instrument["name"],
         "symbol": instrument["symbol"], "timeframe": tf,
         "data_source": "UPSTOX_HISTORICAL_V3",
@@ -936,12 +953,12 @@ def market_analysis(market: str, timeframe: str):
     current_price = quote_data.get("last_price") if quote_data else (candles[-1]["close"] if candles else None)
     saved_id = None
     if analysis.get("signal") in ("BUY", "SELL") and current_price is not None:
-        try: saved_id = save_ai_signal(instrument["name"], validate_timeframe(timeframe), analysis, current_price)
+        try: saved_id = save_ai_signal(instrument["name"], validate_timeframe(timeframe), analysis, current_price, candles[-1].get("timestamp") if candles else None)
         except Exception: logger.exception("Could not save paper-analysis signal history.")
     try: update_signal_outcomes(instrument["name"], validate_timeframe(timeframe), candles)
     except Exception: logger.exception("Could not update signal outcomes.")
     return {
-        "app": "NIFTY AI PRO", "version": "9.1.0", "status": "success",
+        "app": "NIFTY AI PRO", "version": "9.2.0", "status": "success",
         "market": instrument["name"], "symbol": instrument["symbol"],
         "category": instrument.get("category"), "timeframe": validate_timeframe(timeframe),
         "mode": "PAPER_ANALYSIS", "data_source": "UPSTOX_HISTORICAL_V3",
@@ -964,14 +981,15 @@ def market_signal(market: str, timeframe: str):
     if analysis["signal"] in ("BUY", "SELL") and current_price is not None:
         try:
             saved_id = save_ai_signal(
-                instrument["name"], validate_timeframe(timeframe), analysis, current_price
+                instrument["name"], validate_timeframe(timeframe), analysis, current_price,
+                candles[-1].get("timestamp") if candles else None
             )
         except Exception:
             logger.exception("Could not save paper-analysis signal history.")
     try: update_signal_outcomes(instrument["name"], validate_timeframe(timeframe), candles)
     except Exception: logger.exception("Could not update signal outcomes.")
     return {
-        "app": "NIFTY AI PRO", "version": "9.1.0",
+        "app": "NIFTY AI PRO", "version": "9.2.0",
         "status": "success" if len(candles) >= 200 else "waiting",
         "market": instrument["name"], "symbol": instrument["symbol"],
         "category": instrument.get("category"),
@@ -1192,3 +1210,79 @@ def indicator_calculation(request: CandleRequest):
         "note": "Calculated only from candles supplied in this request.",
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
+
+
+# ---------------- BACKGROUND PAPER MONITOR ----------------
+
+def configured_monitor_markets():
+    """Comma-separated instruments, e.g. NIFTY 50,BANK NIFTY,RELIANCE,GOLD."""
+    raw = os.getenv("MONITOR_MARKETS", "NIFTY 50,BANK NIFTY").split(",")
+    markets = []
+    for value in raw:
+        value = normalize_market(value)
+        if value and value not in markets:
+            markets.append(value)
+    return markets
+
+
+def daily_signal_limit_reached(market, timeframe):
+    limit = max(1, int(os.getenv("DAILY_SIGNAL_LIMIT", "3")))
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT COUNT(*) FROM ai_signal_history
+                WHERE market=%s AND timeframe=%s AND created_at >= date_trunc('day', NOW() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata'
+                AND signal_type IN ('BUY','SELL')""", (market, timeframe))
+            row = cur.fetchone()
+            return bool(row and row[0] >= limit)
+
+
+def run_monitor_cycle():
+    """One scan. Intended for a dedicated always-on Render Background Worker."""
+    initialize_database()
+    results = []
+    for market in configured_monitor_markets():
+        for timeframe in TIMEFRAMES:
+            try:
+                instrument, candles, indicators, quote_data, analysis = get_market_bundle(market, timeframe)
+                if not candles:
+                    results.append({"market": market, "timeframe": timeframe, "status": "NO_COMPLETED_CANDLES"})
+                    continue
+                current_price = (quote_data or {}).get("last_price") or candles[-1]["close"]
+                update_signal_outcomes(instrument["name"], timeframe, candles)
+                saved_id = None
+                if analysis.get("signal") in ("BUY", "SELL"):
+                    if daily_signal_limit_reached(instrument["name"], timeframe):
+                        status = "DAILY_LIMIT_REACHED"
+                    else:
+                        saved_id = save_ai_signal(instrument["name"], timeframe, analysis, current_price, candles[-1].get("timestamp"))
+                        status = "SIGNAL_RECORDED" if saved_id else "SIGNAL_NOT_RECORDED"
+                else:
+                    status = "HOLD_NOT_STORED"
+                results.append({"market": market, "timeframe": timeframe, "status": status, "signal": analysis.get("signal"), "signal_id": saved_id})
+            except Exception as error:
+                logger.exception("Monitor failed for %s %s", market, timeframe)
+                results.append({"market": market, "timeframe": timeframe, "status": "ERROR", "error_type": type(error).__name__})
+    return results
+
+
+def run_background_worker():
+    """Runs continuously in a Render Background Worker, not inside the web service."""
+    logger.info("NIFTY AI PRO worker started. Markets=%s", configured_monitor_markets())
+    while True:
+        started = time.monotonic()
+        try:
+            results = run_monitor_cycle()
+            logger.info("Monitor cycle complete: %s", json.dumps(results, default=str))
+        except Exception:
+            logger.exception("Monitor cycle failed")
+        # Scan frequently enough to catch newly closed candles without duplicates.
+        elapsed = time.monotonic() - started
+        time.sleep(max(15, 60 - elapsed))
+
+
+if __name__ == "__main__":
+    if "--worker" in sys.argv:
+        run_background_worker()
+    else:
+        import uvicorn
+        uvicorn.run("main:app", host="0.0.0.0", port=int(os.getenv("PORT", "8000")))
