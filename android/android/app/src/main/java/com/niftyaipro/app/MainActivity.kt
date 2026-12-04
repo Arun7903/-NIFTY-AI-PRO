@@ -59,8 +59,8 @@ class MainActivity : Activity() {
     private lateinit var chart: CandleChartView
     private lateinit var refreshButton: TextView
     private lateinit var instrumentsCard: LinearLayout
-
     private lateinit var reportButton: TextView
+
     private var showingReport = false
     private var reportMarketFilter = "ALL"
     private var reportTimeframeFilter = "ALL"
@@ -195,9 +195,7 @@ class MainActivity : Activity() {
             addView(content)
         }
 
-    // ---------------------------------------------------------
-    // MAIN DASHBOARD
-    // ---------------------------------------------------------
+    // DASHBOARD
 
     private fun showDashboard() {
         showingReport = false
@@ -226,9 +224,7 @@ class MainActivity : Activity() {
         space(root, 8)
 
         reportButton = actionButton("▤  REPORT • SIGNAL HISTORY & ACCURACY")
-        reportButton.setOnClickListener {
-            showReportScreen()
-        }
+        reportButton.setOnClickListener { showReportScreen() }
         addFullWidth(root, reportButton, 48)
 
         space(root, 8)
@@ -267,7 +263,7 @@ class MainActivity : Activity() {
         timeframeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
-        addFullWidth(root, timeframeRow)
+        addFullWidth(root, horizontalScroller(timeframeRow))
         buildTimeframeButtons()
 
         heading("LIVE MARKET PRICE")
@@ -295,7 +291,6 @@ class MainActivity : Activity() {
         val quoteRefresh = actionButton("REFRESH LIVE PRICE")
         quoteRefresh.setOnClickListener { fetchQuote() }
         addFullWidth(quoteCard, quoteRefresh, 44)
-
         addFullWidth(root, quoteCard)
 
         heading("PAPER ANALYSIS SIGNAL")
@@ -338,7 +333,6 @@ class MainActivity : Activity() {
         refreshButton = actionButton("REFRESH ANALYSIS")
         refreshButton.setOnClickListener { fetchAll() }
         addFullWidth(signalCard, refreshButton, 46)
-
         addFullWidth(root, signalCard)
 
         heading("MARKET OVERVIEW")
@@ -371,9 +365,7 @@ class MainActivity : Activity() {
             "Bollinger Upper", "Bollinger Middle", "Bollinger Lower",
             "ATR 14", "Support", "Resistance",
             "Candlestick Pattern", "Breakout / Breakdown"
-        ).forEach {
-            addIndicatorRow(indicatorCard, it)
-        }
+        ).forEach { addIndicatorRow(indicatorCard, it) }
 
         addFullWidth(root, indicatorCard)
 
@@ -400,7 +392,6 @@ class MainActivity : Activity() {
         )
 
         addFullWidth(root, chartCard)
-
         space(root, 15)
 
         addFullWidth(
@@ -412,216 +403,150 @@ class MainActivity : Activity() {
         )
     }
 
-    // ---------------------------------------------------------
     // REPORT SCREEN
-    // ---------------------------------------------------------
 
     private fun showReportScreen() {
         showingReport = true
 
         val scroll = ScrollView(this)
 
-        val reportLayout = LinearLayout(this).apply {
+        val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(20), dp(16), dp(24))
             setBackgroundColor(bg)
         }
 
-        reportRoot = reportLayout
-
-        scroll.addView(reportLayout)
+        reportRoot = layout
+        scroll.addView(layout)
         setContentView(scroll)
 
+        addFullWidth(layout, makeText("NIFTY AI PRO", 25f, green, true))
         addFullWidth(
-            reportLayout,
-            makeText("NIFTY AI PRO", 25f, green, true)
-        )
-
-        addFullWidth(
-            reportLayout,
+            layout,
             makeText("SIGNAL REPORT & PERFORMANCE", 11f, muted, true)
         )
 
-        space(reportLayout, 12)
+        space(layout, 12)
 
         val back = actionButton("← BACK TO DASHBOARD")
         back.setOnClickListener {
             showDashboard()
             fetchAll()
         }
-        addFullWidth(reportLayout, back, 46)
+        addFullWidth(layout, back, 46)
 
-        space(reportLayout, 12)
+        space(layout, 12)
 
-        addFullWidth(
-            reportLayout,
-            makeText("MARKET FILTER", 15f, white, true)
-        )
+        addFullWidth(layout, makeText("MARKET CATEGORY FILTER", 15f, white, true))
 
         val marketFilters = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
+        addFullWidth(layout, horizontalScroller(marketFilters))
 
-        addFullWidth(reportLayout, horizontalScroller(marketFilters))
-
-        val marketOptions = listOf(
-            "ALL", "NIFTY 50", "BANK NIFTY"
-        )
-
-        marketOptions.forEach { option ->
+        listOf("ALL", "INDEX", "EQUITY", "COMMODITY").forEach { option ->
             val button = makeText(option, 11f, white, true).apply {
                 gravity = Gravity.CENTER
                 background = rounded(
                     if (reportMarketFilter == option) green else card,
                     10
                 )
-                setTextColor(
-                    if (reportMarketFilter == option) bg else white
-                )
+                setTextColor(if (reportMarketFilter == option) bg else white)
                 setPadding(dp(12), dp(11), dp(12), dp(11))
-
                 setOnClickListener {
                     reportMarketFilter = option
                     showReportScreen()
                     fetchReport()
                 }
             }
-
-            val params = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(42)
+            val p = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(42)
             )
-            params.setMargins(0, 0, dp(6), 0)
-            marketFilters.addView(button, params)
+            p.setMargins(0, 0, dp(6), 0)
+            marketFilters.addView(button, p)
         }
 
-        space(reportLayout, 10)
-
-        addFullWidth(
-            reportLayout,
-            makeText("TIMEFRAME FILTER", 15f, white, true)
-        )
+        space(layout, 10)
+        addFullWidth(layout, makeText("TIMEFRAME FILTER", 15f, white, true))
 
         val timeframeFilters = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
+        addFullWidth(layout, horizontalScroller(timeframeFilters))
 
-        addFullWidth(reportLayout, timeframeFilters)
-
-        listOf("ALL", "5 MIN", "15 MIN").forEach { option ->
-            val button = makeText(option, 12f, white, true).apply {
+        listOf("ALL", "5 MIN", "15 MIN", "30 MIN", "1 HOUR").forEach { option ->
+            val button = makeText(option, 11f, white, true).apply {
                 gravity = Gravity.CENTER
                 background = rounded(
                     if (reportTimeframeFilter == option) green else card,
                     10
                 )
-                setTextColor(
-                    if (reportTimeframeFilter == option) bg else white
-                )
-                setPadding(dp(12), dp(11), dp(12), dp(11))
-
+                setTextColor(if (reportTimeframeFilter == option) bg else white)
+                setPadding(dp(11), dp(11), dp(11), dp(11))
                 setOnClickListener {
                     reportTimeframeFilter = option
                     showReportScreen()
                     fetchReport()
                 }
             }
-
-            val params = LinearLayout.LayoutParams(
-                0, dp(42), 1f
+            val p = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(42)
             )
-            params.setMargins(dp(3), 0, dp(3), 0)
-            timeframeFilters.addView(button, params)
+            p.setMargins(dp(3), 0, dp(3), 0)
+            timeframeFilters.addView(button, p)
         }
 
-        space(reportLayout, 15)
+        space(layout, 15)
 
         val refresh = actionButton("↻  REFRESH REPORT")
         refresh.setOnClickListener { fetchReport() }
-        addFullWidth(reportLayout, refresh, 46)
+        addFullWidth(layout, refresh, 46)
 
-        space(reportLayout, 12)
-
-        addFullWidth(
-            reportLayout,
-            makeText("OVERALL PERFORMANCE", 17f, green, true)
-        )
+        space(layout, 12)
+        addFullWidth(layout, makeText("OVERALL PERFORMANCE", 17f, green, true))
 
         val accuracyCard = cardLayout()
         accuracyCard.tag = "accuracy_card"
+        addFullWidth(accuracyCard, makeText("Loading report...", 12f, yellow))
+        addFullWidth(layout, accuracyCard)
 
-        addFullWidth(
-            accuracyCard,
-            makeText("Loading accuracy...", 12f, yellow, true)
-        )
-
-        addFullWidth(reportLayout, accuracyCard)
-
-        space(reportLayout, 14)
-
-        addFullWidth(
-            reportLayout,
-            makeText("BUY PERFORMANCE", 16f, green, true)
-        )
+        space(layout, 14)
+        addFullWidth(layout, makeText("BUY PERFORMANCE", 16f, green, true))
 
         val buyCard = cardLayout()
         buyCard.tag = "buy_card"
+        addFullWidth(buyCard, makeText("Loading...", 12f, yellow))
+        addFullWidth(layout, buyCard)
 
-        addFullWidth(
-            buyCard,
-            makeText("Loading BUY report...", 12f, yellow)
-        )
-
-        addFullWidth(reportLayout, buyCard)
-
-        space(reportLayout, 12)
-
-        addFullWidth(
-            reportLayout,
-            makeText("SELL PERFORMANCE", 16f, red, true)
-        )
+        space(layout, 12)
+        addFullWidth(layout, makeText("SELL PERFORMANCE", 16f, red, true))
 
         val sellCard = cardLayout()
         sellCard.tag = "sell_card"
+        addFullWidth(sellCard, makeText("Loading...", 12f, yellow))
+        addFullWidth(layout, sellCard)
 
+        space(layout, 15)
+        addFullWidth(layout, makeText("SIGNAL HISTORY", 18f, green, true))
         addFullWidth(
-            sellCard,
-            makeText("Loading SELL report...", 12f, yellow)
+            layout,
+            makeText("Current price, entry, P/L and recorded outcome", 11f, muted)
         )
 
-        addFullWidth(reportLayout, sellCard)
+        space(layout, 8)
 
-        space(reportLayout, 15)
-
-        addFullWidth(
-            reportLayout,
-            makeText("SIGNAL HISTORY", 18f, green, true)
-        )
-
-        addFullWidth(
-            reportLayout,
-            makeText(
-                "BUY and SELL paper-analysis records",
-                11f, muted
-            )
-        )
-
-        space(reportLayout, 8)
-
-        val historyContainer = LinearLayout(this).apply {
+        val history = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             tag = "history_container"
         }
+        addFullWidth(layout, history)
 
-        addFullWidth(reportLayout, historyContainer)
-
-        space(reportLayout, 15)
-
+        space(layout, 15)
         addFullWidth(
-            reportLayout,
+            layout,
             makeText(
-                "Accuracy is calculated from recorded closed outcomes. " +
-                    "ACTIVE and ambiguous records are not counted as wins or losses.",
+                "SUPERSEDED and ACTIVE records are excluded from win/loss accuracy. " +
+                    "P/L is indicative price movement, not account profit.",
                 10f, muted
             )
         )
@@ -633,40 +558,16 @@ class MainActivity : Activity() {
         if (!showingReport || reportLoading) return
 
         reportLoading = true
-
         val requestedMarket = reportMarketFilter
         val requestedTimeframe = reportTimeframeFilter
 
         thread {
             var historyJson: JSONObject? = null
-            var accuracyJson: JSONObject? = null
             var error = ""
 
             try {
-                val marketQuery =
-                    if (requestedMarket != "ALL")
-                        "&market=${Uri.encode(requestedMarket)}"
-                    else ""
-
-                historyJson = fetchJson(
-                    "/signal-history?limit=200$marketQuery"
-                )
-
-                val accuracyQuery = buildString {
-                    if (requestedMarket != "ALL") {
-                        append("&market=${Uri.encode(requestedMarket)}")
-                    }
-                    if (requestedTimeframe != "ALL") {
-                        append("&timeframe=${Uri.encode(requestedTimeframe)}")
-                    }
-                }
-
-                accuracyJson = fetchJson(
-                    "/signal-accuracy?${
-                        accuracyQuery.removePrefix("&")
-                    }"
-                )
-
+                // Fetch all records so category filters work client-side.
+                historyJson = fetchJson("/signal-history?limit=200")
             } catch (e: Exception) {
                 error = e.message ?: "Report loading failed"
             }
@@ -681,11 +582,8 @@ class MainActivity : Activity() {
 
                 if (error.isNotEmpty()) {
                     showReportError(error)
-                    return@runOnUiThread
-                }
-
-                if (historyJson != null && accuracyJson != null) {
-                    renderReport(historyJson!!, accuracyJson!!)
+                } else if (historyJson != null) {
+                    renderReport(historyJson!!)
                 }
             }
         }
@@ -693,13 +591,8 @@ class MainActivity : Activity() {
 
     private fun showReportError(message: String) {
         val layout = reportRoot ?: return
-
-        val history = layout.findViewWithTag<LinearLayout>(
-            "history_container"
-        )
-
+        val history = layout.findViewWithTag<LinearLayout>("history_container")
         history?.removeAllViews()
-
         addListLine(
             history ?: layout,
             "REPORT NOT AVAILABLE",
@@ -708,160 +601,151 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun renderReport(
-        historyJson: JSONObject,
-        accuracyJson: JSONObject
-    ) {
+    private fun marketCategory(name: String): String {
+        val m = name.uppercase(Locale.US)
+        return when {
+            m.contains("NIFTY") || m.contains("BANK NIFTY") -> "INDEX"
+            m.contains("GOLD") || m.contains("SILVER") ||
+                m.contains("CRUDE") || m.contains("NATURAL GAS") -> "COMMODITY"
+            else -> "EQUITY"
+        }
+    }
+
+    private fun statusOutcome(item: JSONObject): String {
+        val status = item.optString("status", "").uppercase(Locale.US)
+        val outcome = item.optString("outcome", "").uppercase(Locale.US)
+        return if (status.isNotBlank() && status != "null") status else outcome
+    }
+
+    private fun isWin(item: JSONObject): Boolean {
+        return when (statusOutcome(item)) {
+            "TARGET_1_HIT", "TARGET_2_HIT", "STOP_AFTER_TARGET_1",
+            "TARGET1_HIT", "TARGET2_HIT", "WIN" -> true
+            else -> false
+        }
+    }
+
+    private fun isLoss(item: JSONObject): Boolean {
+        return when (statusOutcome(item)) {
+            "STOP_LOSS_HIT", "LOSS" -> true
+            else -> false
+        }
+    }
+
+    private fun isActive(item: JSONObject): Boolean {
+        return statusOutcome(item) == "ACTIVE"
+    }
+
+    private fun renderReport(historyJson: JSONObject) {
         val layout = reportRoot ?: return
 
-        val accuracy = accuracyJson.optJSONObject("accuracy")
-            ?: accuracyJson
-
-        val buy = accuracy.optJSONObject("BUY") ?: JSONObject()
-        val sell = accuracy.optJSONObject("SELL") ?: JSONObject()
-
-        val buyWins = buy.optInt("wins", 0)
-        val sellWins = sell.optInt("wins", 0)
-        val buyLosses = buy.optInt("losses", 0)
-        val sellLosses = sell.optInt("losses", 0)
-
-        val totalWins = buyWins + sellWins
-        val totalLosses = buyLosses + sellLosses
-        val closed = totalWins + totalLosses
-
-        val overallAccuracy = if (closed > 0) {
-            totalWins * 100.0 / closed
-        } else {
-            Double.NaN
-        }
-
-        val accuracyCard = layout.findViewWithTag<LinearLayout>(
-            "accuracy_card"
-        )
-        accuracyCard?.removeAllViews()
-
-        addReportMetric(
-            accuracyCard,
-            "OVERALL ACCURACY",
-            if (overallAccuracy.isNaN())
-                "--"
-            else
-                String.format(Locale.US, "%.2f%%", overallAccuracy),
-            green
-        )
-
-        addReportMetric(
-            accuracyCard,
-            "TOTAL WINS",
-            totalWins.toString(),
-            green
-        )
-
-        addReportMetric(
-            accuracyCard,
-            "TOTAL LOSSES",
-            totalLosses.toString(),
-            red
-        )
-
-        addReportMetric(
-            accuracyCard,
-            "CLOSED SIGNALS",
-            closed.toString(),
-            white
-        )
-
-        addReportMetric(
-            accuracyCard,
-            "ACTIVE SIGNALS",
-            buy.optInt("active", 0).plus(
-                sell.optInt("active", 0)
-            ).toString(),
-            yellow
-        )
-
-        val buyCard = layout.findViewWithTag<LinearLayout>("buy_card")
-        buyCard?.removeAllViews()
-
-        addReportMetric(
-            buyCard,
-            "BUY ACCURACY",
-            accuracyPercent(buy),
-            green
-        )
-
-        addReportMetric(buyCard, "BUY WINS", buyWins.toString(), green)
-        addReportMetric(buyCard, "BUY LOSSES", buyLosses.toString(), red)
-        addReportMetric(
-            buyCard,
-            "BUY ACTIVE",
-            buy.optInt("active", 0).toString(),
-            yellow
-        )
-
-        val sellCard = layout.findViewWithTag<LinearLayout>("sell_card")
-        sellCard?.removeAllViews()
-
-        addReportMetric(
-            sellCard,
-            "SELL ACCURACY",
-            accuracyPercent(sell),
-            red
-        )
-
-        addReportMetric(sellCard, "SELL WINS", sellWins.toString(), green)
-        addReportMetric(sellCard, "SELL LOSSES", sellLosses.toString(), red)
-        addReportMetric(
-            sellCard,
-            "SELL ACTIVE",
-            sell.optInt("active", 0).toString(),
-            yellow
-        )
-
-        val historyContainer =
-            layout.findViewWithTag<LinearLayout>("history_container")
-
-        historyContainer?.removeAllViews()
-
-        val historyArray =
-            historyJson.optJSONArray("history")
-                ?: historyJson.optJSONArray("signals")
-                ?: JSONArray()
+        val historyArray = historyJson.optJSONArray("history")
+            ?: historyJson.optJSONArray("signals")
+            ?: JSONArray()
 
         val filtered = mutableListOf<JSONObject>()
 
         for (i in 0 until historyArray.length()) {
             val item = historyArray.optJSONObject(i) ?: continue
-
+            val itemMarket = item.optString("market", "")
             val itemTimeframe = item.optString("timeframe", "")
+
+            if (reportMarketFilter != "ALL" &&
+                marketCategory(itemMarket) != reportMarketFilter
+            ) continue
+
             if (reportTimeframeFilter != "ALL" &&
-                itemTimeframe != reportTimeframeFilter
+                !itemTimeframe.equals(reportTimeframeFilter, true)
             ) continue
 
             filtered.add(item)
         }
 
+        val buyItems = filtered.filter {
+            it.optString("signal", it.optString("signal_type", ""))
+                .equals("BUY", true)
+        }
+        val sellItems = filtered.filter {
+            it.optString("signal", it.optString("signal_type", ""))
+                .equals("SELL", true)
+        }
+
+        val wins = filtered.count { isWin(it) }
+        val losses = filtered.count { isLoss(it) }
+        val active = filtered.count { isActive(it) }
+        val closed = wins + losses
+        val superseded = filtered.count {
+            statusOutcome(it) == "SUPERSEDED"
+        }
+
+        val percent = if (closed > 0) wins * 100.0 / closed else Double.NaN
+
+        val accuracyCard = layout.findViewWithTag<LinearLayout>("accuracy_card")
+        accuracyCard?.removeAllViews()
+
+        addReportMetric(
+            accuracyCard, "OVERALL ACCURACY",
+            if (percent.isNaN()) "--"
+            else String.format(Locale.US, "%.2f%%", percent),
+            green
+        )
+        addReportMetric(accuracyCard, "TOTAL WINS", wins.toString(), green)
+        addReportMetric(accuracyCard, "TOTAL LOSSES", losses.toString(), red)
+        addReportMetric(accuracyCard, "CLOSED SIGNALS", closed.toString(), white)
+        addReportMetric(accuracyCard, "ACTIVE SIGNALS", active.toString(), yellow)
+        addReportMetric(accuracyCard, "SUPERSEDED (EXCLUDED)", superseded.toString(), muted)
+        addReportMetric(accuracyCard, "TOTAL FILTERED RECORDS", filtered.size.toString(), white)
+
+        renderSidePerformance(
+            layout.findViewWithTag("buy_card"),
+            buyItems,
+            "BUY"
+        )
+
+        renderSidePerformance(
+            layout.findViewWithTag("sell_card"),
+            sellItems,
+            "SELL"
+        )
+
+        val history = layout.findViewWithTag<LinearLayout>("history_container")
+        history?.removeAllViews()
+
         if (filtered.isEmpty()) {
             addListLine(
-                historyContainer ?: layout,
-                "NO SIGNAL RECORDS YET",
-                "BUY/SELL paper-analysis records will appear here when saved by the backend.",
+                history ?: layout,
+                "NO SIGNAL RECORDS",
+                "No records match the selected filters.",
                 null
             )
         } else {
-            filtered.forEach { item ->
-                addSignalHistoryCard(historyContainer ?: layout, item)
-            }
+            filtered.forEach { addSignalHistoryCard(history ?: layout, it) }
         }
     }
 
-    private fun accuracyPercent(data: JSONObject): String {
-        val value = data.optDouble("accuracy_percent", Double.NaN)
-        return if (value.isNaN() || !value.isFinite()) {
-            "--"
-        } else {
-            String.format(Locale.US, "%.2f%%", value)
-        }
+    private fun renderSidePerformance(
+        cardView: LinearLayout?,
+        items: List<JSONObject>,
+        label: String
+    ) {
+        cardView?.removeAllViews()
+        if (cardView == null) return
+
+        val wins = items.count { isWin(it) }
+        val losses = items.count { isLoss(it) }
+        val active = items.count { isActive(it) }
+        val closed = wins + losses
+        val accuracy = if (closed > 0) wins * 100.0 / closed else Double.NaN
+
+        addReportMetric(
+            cardView, "$label ACCURACY",
+            if (accuracy.isNaN()) "--"
+            else String.format(Locale.US, "%.2f%%", accuracy),
+            if (label == "BUY") green else red
+        )
+        addReportMetric(cardView, "$label WINS", wins.toString(), green)
+        addReportMetric(cardView, "$label LOSSES", losses.toString(), red)
+        addReportMetric(cardView, "$label ACTIVE", active.toString(), yellow)
     }
 
     private fun addReportMetric(
@@ -887,18 +771,13 @@ class MainActivity : Activity() {
         row.addView(
             right,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(32)
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(32)
             )
         )
-
         addFullWidth(parent, row)
     }
 
-    private fun firstString(
-        json: JSONObject,
-        vararg keys: String
-    ): String {
+    private fun firstString(json: JSONObject, vararg keys: String): String {
         for (key in keys) {
             val value = json.optString(key, "")
             if (value.isNotBlank() && value != "null") return value
@@ -906,23 +785,22 @@ class MainActivity : Activity() {
         return "--"
     }
 
-    private fun firstNumber(
-        json: JSONObject,
-        vararg keys: String
-    ): String {
+    private fun firstDouble(json: JSONObject, vararg keys: String): Double? {
         for (key in keys) {
             if (json.has(key) && !json.isNull(key)) {
                 val value = json.optDouble(key, Double.NaN)
-                if (value.isFinite()) return formatNumber(value)
+                if (value.isFinite()) return value
             }
         }
-        return "--"
+        return null
     }
 
-    private fun addSignalHistoryCard(
-        parent: LinearLayout,
-        item: JSONObject
-    ) {
+    private fun firstNumber(json: JSONObject, vararg keys: String): String {
+        val value = firstDouble(json, *keys) ?: return "--"
+        return formatNumber(value)
+    }
+
+    private fun addSignalHistoryCard(parent: LinearLayout, item: JSONObject) {
         val signal = firstString(
             item, "signal_type", "signal", "type"
         ).uppercase(Locale.US)
@@ -931,9 +809,7 @@ class MainActivity : Activity() {
         val outcome = firstString(item, "outcome").uppercase(Locale.US)
         val itemMarket = firstString(item, "market")
         val itemTimeframe = firstString(item, "timeframe")
-        val created = firstString(
-            item, "created_at", "timestamp", "created"
-        )
+        val created = firstString(item, "created_at", "timestamp", "created")
 
         val signalColor = when (signal) {
             "BUY" -> green
@@ -958,11 +834,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val title = makeText(
-            "$signal  •  $itemMarket",
-            14f, signalColor, true
-        )
-
+        val title = makeText("$signal  •  $itemMarket", 14f, signalColor, true)
         titleRow.addView(title, LinearLayout.LayoutParams(0, dp(34), 1f))
 
         val badge = makeText(status, 10f, statusColor, true).apply {
@@ -974,27 +846,50 @@ class MainActivity : Activity() {
         titleRow.addView(
             badge,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(30)
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)
             )
         )
-
         addFullWidth(box, titleRow)
 
         addFullWidth(
             box,
-            makeText(
-                "Timeframe: $itemTimeframe\nCreated: $created",
-                10f, muted
-            )
+            makeText("Timeframe: $itemTimeframe\nCreated: $created", 10f, muted)
         )
 
         space(box, 7)
 
+        val entry = firstDouble(item, "entry_price", "entry")
+        val current = firstDouble(item, "current_price", "last_price")
+        val direction = if (signal == "SELL") -1.0 else 1.0
+
+        val pnlPoints = if (entry != null && current != null) {
+            (current - entry) * direction
+        } else null
+
+        val pnlPercent = if (pnlPoints != null && entry != null && entry != 0.0) {
+            pnlPoints / entry * 100.0
+        } else null
+
+        val pnlText = if (pnlPoints != null && pnlPercent != null) {
+            "P/L movement: ${formatNumber(pnlPoints)} points  " +
+                "(${String.format(Locale.US, "%.2f", pnlPercent)}%)"
+        } else {
+            "P/L movement: Not available"
+        }
+
+        val pnlColor = when {
+            status == "SUPERSEDED" -> muted
+            pnlPoints == null -> muted
+            pnlPoints > 0 -> green
+            pnlPoints < 0 -> red
+            else -> yellow
+        }
+
         addFullWidth(
             box,
             makeText(
-                "Entry: ${firstNumber(item, "entry", "entry_price")}\n" +
+                "Entry: ${firstNumber(item, "entry_price", "entry")}\n" +
+                    "Current Price: ${firstNumber(item, "current_price", "last_price")}\n" +
                     "Target 1: ${firstNumber(item, "target_1", "target1")}\n" +
                     "Target 2: ${firstNumber(item, "target_2", "target2")}\n" +
                     "Stop Loss: ${firstNumber(item, "stop_loss", "sl")}",
@@ -1003,24 +898,31 @@ class MainActivity : Activity() {
         )
 
         space(box, 6)
+        addFullWidth(box, makeText(pnlText, 11f, pnlColor, true))
 
-        addFullWidth(
-            box,
-            makeText(
-                "Outcome: $outcome",
-                11f,
-                if (outcome == "LOSS") red else green,
-                true
-            )
-        )
+        val outcomeText = when {
+            status == "SUPERSEDED" -> "Outcome: SUPERSEDED • Excluded from accuracy"
+            status == "ACTIVE" -> "Outcome: ACTIVE • Not yet closed"
+            status == "AMBIGUOUS" -> "Outcome: AMBIGUOUS • Not counted"
+            outcome.isNotBlank() && outcome != "--" -> "Outcome: $outcome"
+            else -> "Outcome: $status"
+        }
 
+        val outcomeColor = when {
+            status == "SUPERSEDED" -> muted
+            status == "STOP_LOSS_HIT" -> red
+            status == "TARGET_2_HIT" || status == "STOP_AFTER_TARGET_1" -> green
+            status == "TARGET_1_HIT" -> yellow
+            status == "ACTIVE" -> green
+            else -> muted
+        }
+
+        addFullWidth(box, makeText(outcomeText, 11f, outcomeColor, true))
         addFullWidth(parent, box)
         space(parent, 8)
     }
 
-    // ---------------------------------------------------------
-    // CATEGORY AND INSTRUMENT BUTTONS
-    // ---------------------------------------------------------
+    // CATEGORY AND INSTRUMENTS
 
     private fun buildCategoryButtons() {
         categoryRow.removeAllViews()
@@ -1028,25 +930,19 @@ class MainActivity : Activity() {
         listOf("INDEX", "EQUITY", "COMMODITY").forEach { item ->
             val b = makeText(item, 12f, white, true).apply {
                 gravity = Gravity.CENTER
-                background = rounded(
-                    if (category == item) blue else card,
-                    12
-                )
+                background = rounded(if (category == item) blue else card, 12)
                 setPadding(dp(15), dp(12), dp(15), dp(12))
 
                 setOnClickListener {
                     if (category != item) {
                         category = item
-
                         market = when (item) {
                             "INDEX" -> "NIFTY 50"
                             "EQUITY" -> "RELIANCE"
                             else -> "GOLD"
                         }
-
                         buildCategoryButtons()
                         buildInstrumentButtons()
-
                         selectedMarketText.text = "SELECTED: $market"
                         renderInstrumentLists()
                         resetDisplayedData()
@@ -1056,8 +952,7 @@ class MainActivity : Activity() {
             }
 
             val p = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(44)
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(44)
             )
             p.setMargins(0, 0, dp(7), 0)
             categoryRow.addView(b, p)
@@ -1069,51 +964,33 @@ class MainActivity : Activity() {
 
         val names = when (category) {
             "INDEX" -> listOf("NIFTY 50", "BANK NIFTY")
-
             "EQUITY" -> {
                 val fromApi = mutableListOf<String>()
-
                 for (i in 0 until top10Stocks.length()) {
                     val s = top10Stocks.optJSONObject(i)
                         ?.optString("symbol").orEmpty()
-
                     if (s.isNotBlank()) fromApi.add(s)
                 }
-
                 if (fromApi.isEmpty())
                     listOf("RELIANCE", "HDFCBANK", "ICICIBANK")
                 else fromApi
             }
-
-            else -> listOf(
-                "GOLD", "SILVER", "CRUDE OIL", "NATURAL GAS"
-            )
+            else -> listOf("GOLD", "SILVER", "CRUDE OIL", "NATURAL GAS")
         }
 
         names.forEach { name ->
             val b = makeText(name, 11f, white, true).apply {
                 gravity = Gravity.CENTER
-                background = rounded(
-                    if (market == name) green else card,
-                    11
-                )
+                background = rounded(if (market == name) green else card, 11)
                 setTextColor(if (market == name) bg else white)
                 setPadding(dp(12), dp(11), dp(12), dp(11))
-
                 setOnClickListener {
-                    if (market != name) {
-                        market = name
-                        selectedMarketText.text = "SELECTED: $market"
-                        buildInstrumentButtons()
-                        resetDisplayedData()
-                        fetchAll()
-                    }
+                    if (market != name) selectInstrument(name)
                 }
             }
 
             val p = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(42)
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(42)
             )
             p.setMargins(0, 0, dp(7), 0)
             instrumentRow.addView(b, p)
@@ -1123,15 +1000,11 @@ class MainActivity : Activity() {
     private fun buildTimeframeButtons() {
         timeframeRow.removeAllViews()
 
-        listOf("5 MIN", "15 MIN").forEach { tf ->
-            val b = makeText(tf, 13f, white, true).apply {
+        listOf("5 MIN", "15 MIN", "30 MIN", "1 HOUR").forEach { tf ->
+            val b = makeText(tf, 11f, white, true).apply {
                 gravity = Gravity.CENTER
-                background = rounded(
-                    if (timeframe == tf) green else blue,
-                    12
-                )
+                background = rounded(if (timeframe == tf) green else blue, 12)
                 setTextColor(if (timeframe == tf) bg else white)
-
                 setOnClickListener {
                     if (timeframe != tf) {
                         timeframe = tf
@@ -1143,15 +1016,12 @@ class MainActivity : Activity() {
             }
 
             val p = LinearLayout.LayoutParams(0, dp(46), 1f)
-            p.setMargins(dp(3), 0, dp(3), 0)
+            p.setMargins(dp(2), 0, dp(2), 0)
             timeframeRow.addView(b, p)
         }
     }
 
-    private fun addIndicatorRow(
-        parent: LinearLayout,
-        name: String
-    ) {
+    private fun addIndicatorRow(parent: LinearLayout, name: String) {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1160,7 +1030,6 @@ class MainActivity : Activity() {
         }
 
         val label = makeText(name, 12f, white, true)
-
         val value = makeText("--", 12f, yellow, true).apply {
             gravity = Gravity.END
         }
@@ -1169,14 +1038,11 @@ class MainActivity : Activity() {
         row.addView(
             value,
             LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                dp(30)
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(30)
             )
         )
-
         addFullWidth(parent, row)
         space(parent, 4)
-
         indicatorRows[name] = value
     }
 
@@ -1185,10 +1051,7 @@ class MainActivity : Activity() {
         signalValue.text = "HOLD"
         signalValue.setTextColor(yellow)
         signalStrength.text = "Rule strength: --"
-
-        signalLevels.text =
-            "Entry: --\nTarget 1: --\nTarget 2: --\nStop Loss: --"
-
+        signalLevels.text = "Entry: --\nTarget 1: --\nTarget 2: --\nStop Loss: --"
         signalReasons.text = "Waiting for updated paper analysis..."
 
         indicatorRows.values.forEach {
@@ -1198,17 +1061,12 @@ class MainActivity : Activity() {
 
         indicatorStatus.text = "● WAITING FOR MARKET ANALYSIS"
         candleStatus.text = "● LOADING CANDLES..."
-
         chart.setCandles(emptyList())
-
         livePrice.text = "₹ --"
-        liveDetails.text =
-            "Open: --\nHigh: --\nLow: --\nChange: --\nUpdated: --"
+        liveDetails.text = "Open: --\nHigh: --\nLow: --\nChange: --\nUpdated: --"
     }
 
-    // ---------------------------------------------------------
     // API HELPERS
-    // ---------------------------------------------------------
 
     private fun fetchAll() {
         fetchMarketAnalysis()
@@ -1230,31 +1088,19 @@ class MainActivity : Activity() {
 
         try {
             val code = connection.responseCode
+            val stream = if (code in 200..299)
+                connection.inputStream else connection.errorStream
 
-            val stream =
-                if (code in 200..299)
-                    connection.inputStream
-                else
-                    connection.errorStream
+            val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
 
-            val body = stream?.bufferedReader()?.use {
-                it.readText()
-            } ?: ""
-
-            if (code !in 200..299) {
-                throw Exception("HTTP $code: $body")
-            }
-
+            if (code !in 200..299) throw Exception("HTTP $code: $body")
             return JSONObject(body)
-
         } finally {
             connection.disconnect()
         }
     }
 
-    // ---------------------------------------------------------
     // EQUITY AND COMMODITY LISTS
-    // ---------------------------------------------------------
 
     private fun fetchSectionLists() {
         if (listsLoading) return
@@ -1268,20 +1114,14 @@ class MainActivity : Activity() {
                 val gain = fetchJson("/equity/day-gainers")
                 val comm = fetchJson("/commodity/list")
 
-                if (top.optString("status") == "success") {
-                    top10Stocks =
-                        top.optJSONArray("stocks") ?: JSONArray()
-                }
+                if (top.optString("status") == "success")
+                    top10Stocks = top.optJSONArray("stocks") ?: JSONArray()
 
-                if (gain.optString("status") == "success") {
-                    dayGainers =
-                        gain.optJSONArray("gainers") ?: JSONArray()
-                }
+                if (gain.optString("status") == "success")
+                    dayGainers = gain.optJSONArray("gainers") ?: JSONArray()
 
-                if (comm.optString("status") == "success") {
-                    commodities =
-                        comm.optJSONArray("commodities") ?: JSONArray()
-                }
+                if (comm.optString("status") == "success")
+                    commodities = comm.optJSONArray("commodities") ?: JSONArray()
 
             } catch (e: Exception) {
                 error = e.message ?: "List API error"
@@ -1289,21 +1129,16 @@ class MainActivity : Activity() {
 
             runOnUiThread {
                 listsLoading = false
-
                 if (showingReport) return@runOnUiThread
 
                 buildInstrumentButtons()
                 renderInstrumentLists()
 
-                sectionStatus.text =
-                    if (error.isEmpty())
-                        "● EQUITY & COMMODITY LISTS LOADED"
-                    else
-                        "● LIST WARNING: $error"
+                sectionStatus.text = if (error.isEmpty())
+                    "● EQUITY & COMMODITY LISTS LOADED"
+                else "● LIST WARNING: $error"
 
-                sectionStatus.setTextColor(
-                    if (error.isEmpty()) green else yellow
-                )
+                sectionStatus.setTextColor(if (error.isEmpty()) green else yellow)
             }
         }
     }
@@ -1319,10 +1154,7 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(9), dp(8), dp(9), dp(8))
             background = rounded(Color.rgb(24, 39, 65), 9)
-
-            if (onClick != null) {
-                setOnClickListener { onClick() }
-            }
+            if (onClick != null) setOnClickListener { onClick() }
         }
 
         val titleColor = when (positive) {
@@ -1333,14 +1165,12 @@ class MainActivity : Activity() {
 
         addFullWidth(line, makeText(title, 12f, titleColor, true))
         addFullWidth(line, makeText(detail, 10f, muted))
-
         addFullWidth(parent, line)
         space(parent, 5)
     }
 
     private fun renderInstrumentLists() {
         if (!::instrumentsCard.isInitialized) return
-
         instrumentsCard.removeAllViews()
 
         if (category == "EQUITY") {
@@ -1351,7 +1181,6 @@ class MainActivity : Activity() {
 
             for (i in 0 until top10Stocks.length()) {
                 val item = top10Stocks.optJSONObject(i) ?: continue
-
                 val symbol = item.optString("symbol")
                 val price = item.optDouble("last_price", 0.0)
                 val change = item.optDouble("net_change", 0.0)
@@ -1362,24 +1191,17 @@ class MainActivity : Activity() {
                     "Change: ${formatNumber(change)}  |  " +
                         if (item.optBoolean("live_data")) "LIVE" else "DATA",
                     change >= 0
-                ) {
-                    selectInstrument(symbol)
-                }
+                ) { selectInstrument(symbol) }
             }
 
             space(instrumentsCard, 8)
-
             addFullWidth(
                 instrumentsCard,
-                makeText(
-                    "DAY GAINERS • CONFIGURED NIFTY 50 WATCHLIST",
-                    12f, green, true
-                )
+                makeText("DAY GAINERS • CONFIGURED WATCHLIST", 12f, green, true)
             )
 
             for (i in 0 until dayGainers.length()) {
                 val item = dayGainers.optJSONObject(i) ?: continue
-
                 val symbol = item.optString("symbol")
                 val pct = item.optDouble("change_percent", 0.0)
 
@@ -1389,15 +1211,13 @@ class MainActivity : Activity() {
                     "Price: ₹${formatNumber(item.optDouble("last_price", 0.0))}  |  " +
                         "Volume: ${item.optLong("volume")}",
                     pct >= 0
-                ) {
-                    selectInstrument(symbol)
-                }
+                ) { selectInstrument(symbol) }
             }
 
             addFullWidth(
                 instrumentsCard,
                 makeText(
-                    "Note: Lists are configured universes, not the full NSE market ranking.",
+                    "Note: Lists are configured universes, not full NSE market ranking.",
                     10f, muted
                 )
             )
@@ -1405,15 +1225,11 @@ class MainActivity : Activity() {
         } else if (category == "COMMODITY") {
             addFullWidth(
                 instrumentsCard,
-                makeText(
-                    "MCX FUTURES • NEAREST NON-EXPIRED CONTRACT",
-                    12f, green, true
-                )
+                makeText("MCX FUTURES • NEAREST NON-EXPIRED CONTRACT", 12f, green, true)
             )
 
             for (i in 0 until commodities.length()) {
                 val item = commodities.optJSONObject(i) ?: continue
-
                 val name = item.optString("name")
                 val symbol = item.optString("symbol")
                 val price = item.optDouble("last_price", 0.0)
@@ -1425,26 +1241,15 @@ class MainActivity : Activity() {
                     "$symbol  |  Change: ${formatNumber(change)}  |  " +
                         if (item.optBoolean("live_data")) "LIVE" else "DATA",
                     change >= 0
-                ) {
-                    selectInstrument(name)
-                }
+                ) { selectInstrument(name) }
             }
 
         } else {
-            addFullWidth(
-                instrumentsCard,
-                makeText("INDEX MARKET", 12f, green, true)
-            )
-
-            addListLine(
-                instrumentsCard, "NIFTY 50", "NSE Index"
-            ) {
+            addFullWidth(instrumentsCard, makeText("INDEX MARKET", 12f, green, true))
+            addListLine(instrumentsCard, "NIFTY 50", "NSE Index") {
                 selectInstrument("NIFTY 50")
             }
-
-            addListLine(
-                instrumentsCard, "BANK NIFTY", "NSE Bank Index"
-            ) {
+            addListLine(instrumentsCard, "BANK NIFTY", "NSE Bank Index") {
                 selectInstrument("BANK NIFTY")
             }
         }
@@ -1458,15 +1263,9 @@ class MainActivity : Activity() {
         fetchAll()
     }
 
-    // ---------------------------------------------------------
     // MARKET ANALYSIS
-    // ---------------------------------------------------------
 
-    private fun setIndicator(
-        name: String,
-        value: String,
-        color: Int = white
-    ) {
+    private fun setIndicator(name: String, value: String, color: Int = white) {
         indicatorRows[name]?.apply {
             text = value
             setTextColor(color)
@@ -1477,7 +1276,6 @@ class MainActivity : Activity() {
         if (marketAnalysisLoading || showingReport) return
 
         marketAnalysisLoading = true
-
         val requestedMarket = market
         val requestedTimeframe = timeframe
 
@@ -1495,14 +1293,8 @@ class MainActivity : Activity() {
                         Uri.encode(requestedTimeframe)
                 )
 
-                if (json?.optString("status") != "success") {
-                    throw Exception(
-                        json?.optString(
-                            "message",
-                            "Analysis unsuccessful"
-                        )
-                    )
-                }
+                if (json?.optString("status") != "success")
+                    throw Exception(json?.optString("message", "Analysis unsuccessful"))
 
             } catch (e: Exception) {
                 error = e.message ?: "Analysis request failed"
@@ -1510,26 +1302,21 @@ class MainActivity : Activity() {
 
             runOnUiThread {
                 marketAnalysisLoading = false
-
                 if (showingReport) return@runOnUiThread
 
                 refreshButton.text = "REFRESH ANALYSIS"
 
-                if (market != requestedMarket ||
-                    timeframe != requestedTimeframe
-                ) return@runOnUiThread
+                if (market != requestedMarket || timeframe != requestedTimeframe)
+                    return@runOnUiThread
 
                 if (json != null && error.isEmpty()) {
                     renderAnalysis(json!!)
                 } else {
                     signalStatus.text = "● ANALYSIS NOT AVAILABLE"
                     signalStatus.setTextColor(red)
-                    signalReasons.text =
-                        error +
-                            "\nThis instrument/timeframe may not be supported by the backend."
-
-                    indicatorStatus.text =
-                        "● INDICATOR DATA UNAVAILABLE"
+                    signalReasons.text = error +
+                        "\nThis instrument/timeframe may not be supported by backend."
+                    indicatorStatus.text = "● INDICATOR DATA UNAVAILABLE"
                     indicatorStatus.setTextColor(red)
                 }
             }
@@ -1539,7 +1326,6 @@ class MainActivity : Activity() {
     private fun renderAnalysis(json: JSONObject) {
         val indicators = json.optJSONObject("indicators")
         val analysis = json.optJSONObject("analysis")
-
         val sma = indicators?.optJSONObject("SMA")
         val ema = indicators?.optJSONObject("EMA")
         val macd = indicators?.optJSONObject("MACD")
@@ -1548,19 +1334,15 @@ class MainActivity : Activity() {
         val breakout = indicators?.optJSONObject("BREAKOUT_BREAKDOWN")
         val patterns = indicators?.optJSONArray("CANDLESTICK_PATTERNS")
 
-        val currentClose =
-            indicators?.optDouble("current_close", 0.0) ?: 0.0
-
+        val currentClose = indicators?.optDouble("current_close", 0.0) ?: 0.0
         val rsi = indicators?.optDouble("RSI_14", 0.0) ?: 0.0
         val atr = indicators?.optDouble("ATR_14", 0.0) ?: 0.0
 
         val signal = analysis?.optString("signal", "HOLD") ?: "HOLD"
         val score = analysis?.optInt("score", 0) ?: 0
-        val confidence =
-            analysis?.optInt("confidence_percent", 0) ?: 0
+        val confidence = analysis?.optInt("confidence_percent", 0) ?: 0
 
         signalValue.text = signal
-
         signalValue.setTextColor(
             when (signal) {
                 "BUY" -> green
@@ -1569,149 +1351,70 @@ class MainActivity : Activity() {
             }
         )
 
-        signalStatus.text =
-            "● PAPER ANALYSIS • ${json.optInt("candle_count")} CANDLES"
-
+        signalStatus.text = "● PAPER ANALYSIS • ${json.optInt("candle_count")} CANDLES"
         signalStatus.setTextColor(green)
+        signalStrength.text = "Rule score: $score  |  Rule strength: $confidence%"
 
-        signalStrength.text =
-            "Rule score: $score  |  Rule strength: $confidence%"
+        val entry = analysis?.optDouble("entry_price", Double.NaN) ?: Double.NaN
+        val target1 = analysis?.optDouble("target_1", Double.NaN) ?: Double.NaN
+        val target2 = analysis?.optDouble("target_2", Double.NaN) ?: Double.NaN
+        val stop = analysis?.optDouble("stop_loss", Double.NaN) ?: Double.NaN
 
-        val entry =
-            analysis?.optDouble("entry_price", Double.NaN) ?: Double.NaN
-
-        val target1 =
-            analysis?.optDouble("target_1", Double.NaN) ?: Double.NaN
-
-        val target2 =
-            analysis?.optDouble("target_2", Double.NaN) ?: Double.NaN
-
-        val stop =
-            analysis?.optDouble("stop_loss", Double.NaN) ?: Double.NaN
-
-        signalLevels.text =
-            if (signal == "HOLD") {
-                "Entry: Not applicable\nTarget 1: Not applicable\n" +
-                    "Target 2: Not applicable\nStop Loss: Not applicable"
-            } else {
-                "Entry: ${formatNumber(entry)}\n" +
-                    "Target 1: ${formatNumber(target1)}\n" +
-                    "Target 2: ${formatNumber(target2)}\n" +
-                    "Stop Loss: ${formatNumber(stop)}"
-            }
-
-        val reasons = analysis?.optJSONArray("reasons")
-
-        signalReasons.text = buildString {
-            append("Analysis reasons:\n")
-
-            if (reasons != null && reasons.length() > 0) {
-                for (i in 0 until reasons.length()) {
-                    append("• ")
-                        .append(reasons.optString(i))
-                        .append('\n')
-                }
-            } else {
-                append("No additional reason supplied.")
-            }
-
-            append("\n")
-                .append(
-                    analysis?.optString(
-                        "note",
-                        "Paper analysis only."
-                    )
-                )
+        signalLevels.text = if (signal == "HOLD") {
+            "Entry: Not applicable\nTarget 1: Not applicable\n" +
+                "Target 2: Not applicable\nStop Loss: Not applicable"
+        } else {
+            "Entry: ${formatNumber(entry)}\n" +
+                "Target 1: ${formatNumber(target1)}\n" +
+                "Target 2: ${formatNumber(target2)}\n" +
+                "Stop Loss: ${formatNumber(stop)}"
         }
 
-        setIndicator(
-            "SMA 20",
-            formatNumber(sma?.optDouble("20", 0.0) ?: 0.0)
-        )
-        setIndicator(
-            "SMA 50",
-            formatNumber(sma?.optDouble("50", 0.0) ?: 0.0)
-        )
-        setIndicator(
-            "SMA 200",
-            formatNumber(sma?.optDouble("200", 0.0) ?: 0.0)
-        )
-
-        setIndicator(
-            "EMA 9",
-            formatNumber(ema?.optDouble("9", 0.0) ?: 0.0)
-        )
-        setIndicator(
-            "EMA 21",
-            formatNumber(ema?.optDouble("21", 0.0) ?: 0.0)
-        )
-        setIndicator(
-            "EMA 50",
-            formatNumber(ema?.optDouble("50", 0.0) ?: 0.0)
-        )
-        setIndicator(
-            "EMA 200",
-            formatNumber(ema?.optDouble("200", 0.0) ?: 0.0)
-        )
-
-        setIndicator("RSI 14", formatNumber(rsi))
-
-        setIndicator(
-            "MACD",
-            formatNumber(macd?.optDouble("macd", 0.0) ?: 0.0)
-        )
-        setIndicator(
-            "MACD Signal",
-            formatNumber(macd?.optDouble("signal", 0.0) ?: 0.0)
-        )
-        setIndicator(
-            "MACD Histogram",
-            formatNumber(macd?.optDouble("histogram", 0.0) ?: 0.0)
-        )
-
-        setIndicator(
-            "Bollinger Upper",
-            formatNumber(bands?.optDouble("upper", 0.0) ?: 0.0)
-        )
-        setIndicator(
-            "Bollinger Middle",
-            formatNumber(bands?.optDouble("middle", 0.0) ?: 0.0)
-        )
-        setIndicator(
-            "Bollinger Lower",
-            formatNumber(bands?.optDouble("lower", 0.0) ?: 0.0)
-        )
-
-        setIndicator("ATR 14", formatNumber(atr))
-
-        setIndicator(
-            "Support",
-            formatNumber(sr?.optDouble("support", 0.0) ?: 0.0)
-        )
-        setIndicator(
-            "Resistance",
-            formatNumber(sr?.optDouble("resistance", 0.0) ?: 0.0)
-        )
-
-        val patternText =
-            if (patterns == null || patterns.length() == 0)
-                "None detected"
-            else
-                (0 until patterns.length()).joinToString(", ") {
-                    patterns.optString(it)
+        val reasons = analysis?.optJSONArray("reasons")
+        signalReasons.text = buildString {
+            append("Analysis reasons:\n")
+            if (reasons != null && reasons.length() > 0) {
+                for (i in 0 until reasons.length()) {
+                    append("• ").append(reasons.optString(i)).append('\n')
                 }
+            } else append("No additional reason supplied.")
+
+            append("\n").append(
+                analysis?.optString("note", "Paper analysis only.")
+            )
+        }
+
+        setIndicator("SMA 20", formatNumber(sma?.optDouble("20", 0.0) ?: 0.0))
+        setIndicator("SMA 50", formatNumber(sma?.optDouble("50", 0.0) ?: 0.0))
+        setIndicator("SMA 200", formatNumber(sma?.optDouble("200", 0.0) ?: 0.0))
+        setIndicator("EMA 9", formatNumber(ema?.optDouble("9", 0.0) ?: 0.0))
+        setIndicator("EMA 21", formatNumber(ema?.optDouble("21", 0.0) ?: 0.0))
+        setIndicator("EMA 50", formatNumber(ema?.optDouble("50", 0.0) ?: 0.0))
+        setIndicator("EMA 200", formatNumber(ema?.optDouble("200", 0.0) ?: 0.0))
+        setIndicator("RSI 14", formatNumber(rsi))
+        setIndicator("MACD", formatNumber(macd?.optDouble("macd", 0.0) ?: 0.0))
+        setIndicator("MACD Signal", formatNumber(macd?.optDouble("signal", 0.0) ?: 0.0))
+        setIndicator("MACD Histogram", formatNumber(macd?.optDouble("histogram", 0.0) ?: 0.0))
+        setIndicator("Bollinger Upper", formatNumber(bands?.optDouble("upper", 0.0) ?: 0.0))
+        setIndicator("Bollinger Middle", formatNumber(bands?.optDouble("middle", 0.0) ?: 0.0))
+        setIndicator("Bollinger Lower", formatNumber(bands?.optDouble("lower", 0.0) ?: 0.0))
+        setIndicator("ATR 14", formatNumber(atr))
+        setIndicator("Support", formatNumber(sr?.optDouble("support", 0.0) ?: 0.0))
+        setIndicator("Resistance", formatNumber(sr?.optDouble("resistance", 0.0) ?: 0.0))
+
+        val patternText = if (patterns == null || patterns.length() == 0)
+            "None detected"
+        else (0 until patterns.length()).joinToString(", ") {
+            patterns.optString(it)
+        }
 
         setIndicator("Candlestick Pattern", patternText)
-
         setIndicator(
             "Breakout / Breakdown",
-            breakout?.optString("status", "Unavailable")
-                ?: "Unavailable"
+            breakout?.optString("status", "Unavailable") ?: "Unavailable"
         )
 
-        indicatorStatus.text =
-            "● 9 INDICATOR GROUPS RECEIVED • VWAP NOT USED"
-
+        indicatorStatus.text = "● 9 INDICATOR GROUPS RECEIVED • VWAP NOT USED"
         indicatorStatus.setTextColor(green)
 
         overview.text =
@@ -1727,16 +1430,13 @@ class MainActivity : Activity() {
                 "ATR 14: ${formatNumber(atr)}"
     }
 
-    // ---------------------------------------------------------
     // LIVE QUOTE
-    // ---------------------------------------------------------
 
     private fun fetchQuote() {
         if (quoteLoading || showingReport) return
 
         val requestedMarket = market
         quoteLoading = true
-
         liveStatus.text = "● FETCHING MARKET QUOTE..."
         liveStatus.setTextColor(yellow)
 
@@ -1745,34 +1445,19 @@ class MainActivity : Activity() {
             var error = ""
 
             try {
-                result = fetchJson(
-                    "/market-data/${Uri.encode(requestedMarket)}"
-                )
-
-                if (result?.optString("status") != "success") {
-                    throw Exception(
-                        result?.optString(
-                            "message",
-                            "Quote unavailable"
-                        )
-                    )
-                }
-
+                result = fetchJson("/market-data/${Uri.encode(requestedMarket)}")
+                if (result?.optString("status") != "success")
+                    throw Exception(result?.optString("message", "Quote unavailable"))
             } catch (e: Exception) {
                 error = e.message ?: "Quote request failed"
             }
 
             runOnUiThread {
                 quoteLoading = false
-
-                if (showingReport) return@runOnUiThread
-
-                if (market != requestedMarket) return@runOnUiThread
+                if (showingReport || market != requestedMarket) return@runOnUiThread
 
                 if (result != null && error.isEmpty()) {
-                    val data =
-                        result!!.optJSONObject("data") ?: result!!
-
+                    val data = result!!.optJSONObject("data") ?: result!!
                     val price = data.optDouble("last_price", 0.0)
                     val open = data.optDouble("open", 0.0)
                     val high = data.optDouble("high", 0.0)
@@ -1781,18 +1466,10 @@ class MainActivity : Activity() {
                     val live = data.optBoolean("live_data", false)
                     val stamp = data.optString("timestamp", "--")
 
-                    liveStatus.text =
-                        if (live) "● UPSTOX LIVE DATA"
-                        else "● DATA RECEIVED"
-
-                    liveStatus.setTextColor(
-                        if (live) green else yellow
-                    )
-
+                    liveStatus.text = if (live) "● UPSTOX LIVE DATA" else "● DATA RECEIVED"
+                    liveStatus.setTextColor(if (live) green else yellow)
                     livePrice.text = "₹ ${formatNumber(price)}"
-                    livePrice.setTextColor(
-                        if (change >= 0) green else red
-                    )
+                    livePrice.setTextColor(if (change >= 0) green else red)
 
                     liveDetails.text =
                         "Open: ${formatNumber(open)}\n" +
@@ -1800,7 +1477,6 @@ class MainActivity : Activity() {
                             "Low: ${formatNumber(low)}\n" +
                             "Change: ${formatNumber(change)}\n" +
                             "Updated: $stamp"
-
                 } else {
                     liveStatus.text = "● QUOTE NOT AVAILABLE"
                     liveStatus.setTextColor(red)
@@ -1810,18 +1486,14 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------------------------------------------------------
     // CANDLE DATA
-    // ---------------------------------------------------------
 
     private fun fetchCandles() {
         if (candlesLoading || showingReport) return
 
         val requestedMarket = market
         val requestedTimeframe = timeframe
-
         candlesLoading = true
-
         candleStatus.text = "● FETCHING HISTORICAL CANDLES..."
         candleStatus.setTextColor(yellow)
 
@@ -1835,26 +1507,16 @@ class MainActivity : Activity() {
                         Uri.encode(requestedTimeframe)
                 )
 
-                if (json.optString("status") != "success") {
-                    throw Exception(
-                        json.optString(
-                            "message",
-                            "Candle API unsuccessful"
-                        )
-                    )
-                }
+                if (json.optString("status") != "success")
+                    throw Exception(json.optString("message", "Candle API unsuccessful"))
 
-                val array =
-                    json.optJSONArray("candles")
-                        ?: throw Exception(
-                            "Response has no candles array"
-                        )
+                val array = json.optJSONArray("candles")
+                    ?: throw Exception("Response has no candles array")
 
                 val parsed = mutableListOf<Candle>()
 
                 for (i in 0 until array.length()) {
                     val item = array.optJSONObject(i) ?: continue
-
                     val c = Candle(
                         item.optString("timestamp"),
                         item.optDouble("open", 0.0),
@@ -1863,21 +1525,12 @@ class MainActivity : Activity() {
                         item.optDouble("close", 0.0)
                     )
 
-                    if (
-                        c.open > 0 &&
-                        c.high > 0 &&
-                        c.low > 0 &&
-                        c.close > 0 &&
-                        c.high >= c.low
-                    ) {
-                        parsed.add(c)
-                    }
+                    if (c.open > 0 && c.high > 0 && c.low > 0 &&
+                        c.close > 0 && c.high >= c.low
+                    ) parsed.add(c)
                 }
 
-                if (parsed.isEmpty()) {
-                    throw Exception("No valid candles received")
-                }
-
+                if (parsed.isEmpty()) throw Exception("No valid candles received")
                 list = parsed
 
             } catch (e: Exception) {
@@ -1886,34 +1539,24 @@ class MainActivity : Activity() {
 
             runOnUiThread {
                 candlesLoading = false
-
-                if (showingReport) return@runOnUiThread
-
-                if (market != requestedMarket ||
+                if (showingReport ||
+                    market != requestedMarket ||
                     timeframe != requestedTimeframe
                 ) return@runOnUiThread
 
                 if (error.isEmpty()) {
                     chart.setCandles(list)
-
-                    candleStatus.text =
-                        "● CHART DATA RECEIVED • ${list.size} CANDLES"
-
+                    candleStatus.text = "● CHART DATA RECEIVED • ${list.size} CANDLES"
                     candleStatus.setTextColor(green)
-
                 } else {
-                    candleStatus.text =
-                        "● CHART UNAVAILABLE: $error"
-
+                    candleStatus.text = "● CHART UNAVAILABLE: $error"
                     candleStatus.setTextColor(red)
                 }
             }
         }
     }
 
-    // ---------------------------------------------------------
     // BACKEND STATUS
-    // ---------------------------------------------------------
 
     private fun checkBackend() {
         thread {
@@ -1922,37 +1565,24 @@ class MainActivity : Activity() {
 
             try {
                 val json = fetchJson("/health")
-
                 ok = json.optString("status") == "healthy" ||
                     json.optString("status") == "success"
-
                 version = json.optString("version", "")
-
-                if (!ok) ok = true
-
             } catch (_: Exception) {
                 ok = false
             }
 
             runOnUiThread {
                 if (showingReport) return@runOnUiThread
-
-                backendStatus.text =
-                    if (ok)
-                        "● BACKEND CONNECTED • v$version"
-                    else
-                        "● BACKEND CONNECTION FAILED"
-
-                backendStatus.setTextColor(
-                    if (ok) green else red
-                )
+                backendStatus.text = if (ok)
+                    "● BACKEND CONNECTED • v$version"
+                else "● BACKEND CONNECTION FAILED"
+                backendStatus.setTextColor(if (ok) green else red)
             }
         }
     }
 
-    // ---------------------------------------------------------
     // CANDLESTICK CHART
-    // ---------------------------------------------------------
 
     inner class CandleChartView : View(this@MainActivity) {
 
@@ -1966,20 +1596,17 @@ class MainActivity : Activity() {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-
             canvas.drawColor(card)
 
             if (candles.isEmpty()) {
                 paint.color = muted
                 paint.textSize = dp(14).toFloat()
-
                 canvas.drawText(
                     "Waiting for candle data...",
                     dp(14).toFloat(),
                     height / 2f,
                     paint
                 )
-
                 return
             }
 
@@ -1990,14 +1617,10 @@ class MainActivity : Activity() {
 
             val maxPrice = candles.maxOf { it.high }
             val minPrice = candles.minOf { it.low }
-
-            val range =
-                (maxPrice - minPrice).coerceAtLeast(0.01)
+            val range = (maxPrice - minPrice).coerceAtLeast(0.01)
 
             fun y(price: Double): Float =
-                bottom -
-                    ((price - minPrice) / range).toFloat() *
-                    (bottom - top)
+                bottom - ((price - minPrice) / range).toFloat() * (bottom - top)
 
             paint.color = Color.rgb(48, 65, 90)
             paint.strokeWidth = dp(1).toFloat()
@@ -2007,28 +1630,15 @@ class MainActivity : Activity() {
                 canvas.drawLine(left, gy, right, gy, paint)
             }
 
-            val spacing =
-                (right - left) / candles.size.toFloat()
-
-            val candleWidth =
-                (spacing * 0.58f).coerceAtLeast(dp(2).toFloat())
+            val spacing = (right - left) / candles.size.toFloat()
+            val candleWidth = (spacing * 0.58f).coerceAtLeast(dp(2).toFloat())
 
             candles.forEachIndexed { index, c ->
                 val x = left + spacing * (index + 0.5f)
-
-                paint.color =
-                    if (c.close >= c.open) green else red
-
+                paint.color = if (c.close >= c.open) green else red
                 paint.strokeWidth = dp(1).toFloat()
 
-                canvas.drawLine(
-                    x,
-                    y(c.high),
-                    x,
-                    y(c.low),
-                    paint
-                )
-
+                canvas.drawLine(x, y(c.high), x, y(c.low), paint)
                 paint.style = Paint.Style.FILL
 
                 val bodyTop = minOf(y(c.open), y(c.close))
@@ -2039,10 +1649,7 @@ class MainActivity : Activity() {
                         x - candleWidth / 2f,
                         bodyTop,
                         x + candleWidth / 2f,
-                        maxOf(
-                            bodyBottom,
-                            bodyTop + dp(2).toFloat()
-                        )
+                        maxOf(bodyBottom, bodyTop + dp(2).toFloat())
                     ),
                     paint
                 )
@@ -2053,16 +1660,11 @@ class MainActivity : Activity() {
 
             canvas.drawText(
                 String.format(Locale.US, "%.2f", maxPrice),
-                left,
-                dp(16).toFloat(),
-                paint
+                left, dp(16).toFloat(), paint
             )
-
             canvas.drawText(
                 String.format(Locale.US, "%.2f", minPrice),
-                left,
-                height - dp(5).toFloat(),
-                paint
+                left, height - dp(5).toFloat(), paint
             )
         }
     }
