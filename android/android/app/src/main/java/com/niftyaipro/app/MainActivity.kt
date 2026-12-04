@@ -100,7 +100,9 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val savedTimeframe = prefs.getString("selected_timeframe", "5 MIN") ?: "5 MIN"
+        val savedTimeframe =
+            prefs.getString("selected_timeframe", "5 MIN") ?: "5 MIN"
+
         timeframe = if (savedTimeframe in listOf(
                 "5 MIN", "15 MIN", "30 MIN", "1 HOUR"
             )
@@ -175,7 +177,9 @@ class MainActivity : Activity() {
             child,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                if (height == -2) LinearLayout.LayoutParams.WRAP_CONTENT else dp(height)
+                if (height == -2)
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                else dp(height)
             )
         )
     }
@@ -185,6 +189,8 @@ class MainActivity : Activity() {
             isHorizontalScrollBarEnabled = false
             addView(content)
         }
+
+    // DASHBOARD
 
     private fun showDashboard() {
         val scroll = ScrollView(this)
@@ -199,6 +205,7 @@ class MainActivity : Activity() {
         setContentView(scroll)
 
         addFullWidth(root, makeText("NIFTY AI PRO", 27f, green, true))
+
         addFullWidth(
             root,
             makeText(
@@ -212,21 +219,32 @@ class MainActivity : Activity() {
         backendStatus = makeText("● CHECKING BACKEND...", 12f, yellow, true)
         addFullWidth(root, backendStatus)
 
-        space(root, 10)
+        // Three separate dashboard buttons
+
+        space(root, 12)
+
+        val signalControlButton = actionButton("🎛  SIGNAL CONTROL")
+        signalControlButton.setOnClickListener { showSignalControl() }
+        addFullWidth(root, signalControlButton, 48)
+
+        space(root, 8)
+
+        val settingsButton = actionButton("⚙  SETTINGS")
+        settingsButton.setOnClickListener { showSettings() }
+        addFullWidth(root, settingsButton, 48)
+
+        space(root, 8)
 
         val reportButton = actionButton("📊  SIGNAL REPORT")
         reportButton.setOnClickListener { showSignalReport() }
         addFullWidth(root, reportButton, 48)
-
-        val settingsButton = actionButton("⚙  SIGNAL CONTROL & SETTINGS")
-        settingsButton.setOnClickListener { showSettings() }
-        addFullWidth(root, settingsButton, 46)
 
         heading("MARKET CATEGORY")
 
         categoryRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
+
         addFullWidth(root, horizontalScroller(categoryRow))
         buildCategoryButtons()
 
@@ -238,6 +256,7 @@ class MainActivity : Activity() {
         instrumentRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
+
         addFullWidth(root, horizontalScroller(instrumentRow))
         buildInstrumentButtons()
 
@@ -245,6 +264,7 @@ class MainActivity : Activity() {
         addFullWidth(root, sectionStatus)
 
         instrumentsCard = cardLayout()
+
         heading("EQUITY WATCHLIST / COMMODITIES")
         addFullWidth(root, instrumentsCard)
 
@@ -253,6 +273,7 @@ class MainActivity : Activity() {
         timeframeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
         }
+
         addFullWidth(root, timeframeRow)
         buildTimeframeButtons()
 
@@ -274,6 +295,7 @@ class MainActivity : Activity() {
             "Open: --\nHigh: --\nLow: --\nChange: --\nUpdated: --",
             12f
         )
+
         addFullWidth(quoteCard, liveDetails)
 
         space(quoteCard, 8)
@@ -296,6 +318,7 @@ class MainActivity : Activity() {
         signalValue = makeText("HOLD", 28f, yellow, true).apply {
             gravity = Gravity.CENTER
         }
+
         addFullWidth(signalCard, signalValue)
 
         space(signalCard, 5)
@@ -309,6 +332,7 @@ class MainActivity : Activity() {
             "Entry: --\nTarget 1: --\nTarget 2: --\nStop Loss: --",
             13f, white
         )
+
         addFullWidth(signalCard, signalLevels)
 
         space(signalCard, 8)
@@ -317,6 +341,7 @@ class MainActivity : Activity() {
             "Analysis reasons will appear here.",
             12f, muted
         )
+
         addFullWidth(signalCard, signalReasons)
 
         space(signalCard, 10)
@@ -335,6 +360,7 @@ class MainActivity : Activity() {
             "Market: $market\nTimeframe: $timeframe\nPrice: --\nRSI 14: --\nEMA 9 / 21: --\nMACD: --",
             13f
         )
+
         addFullWidth(overviewCard, overview)
         addFullWidth(root, overviewCard)
 
@@ -346,6 +372,7 @@ class MainActivity : Activity() {
             "● WAITING FOR MARKET ANALYSIS",
             12f, yellow, true
         )
+
         addFullWidth(indicatorCard, indicatorStatus)
 
         space(indicatorCard, 10)
@@ -360,7 +387,11 @@ class MainActivity : Activity() {
                 indicatorsExpanded = !indicatorsExpanded
                 indicatorList.visibility =
                     if (indicatorsExpanded) View.VISIBLE else View.GONE
-                text = if (indicatorsExpanded) "INDICATOR  −" else "INDICATOR  +"
+
+                text = if (indicatorsExpanded)
+                    "INDICATOR  −"
+                else
+                    "INDICATOR  +"
             }
         }
 
@@ -416,7 +447,9 @@ class MainActivity : Activity() {
         )
     }
 
-    private fun showSettings() {
+    // SCREEN 1: SIGNAL CONTROL
+
+    private fun showSignalControl() {
         val scroll = ScrollView(this)
 
         root = LinearLayout(this).apply {
@@ -433,36 +466,41 @@ class MainActivity : Activity() {
         addFullWidth(root, back, 46)
 
         space(root, 14)
-        addFullWidth(root, makeText("SIGNAL CONTROL", 24f, green, true))
+
+        addFullWidth(root, makeText("SIGNAL CONTROL", 25f, green, true))
+
         addFullWidth(
             root,
             makeText(
-                "These preferences are currently saved on this device.",
+                "Control your paper-analysis signal preferences.",
                 12f, muted
             )
         )
 
         space(root, 14)
 
-        val settingsCard = cardLayout()
+        val controlCard = cardLayout()
 
         addFullWidth(
-            settingsCard,
+            controlCard,
             makeText("MAXIMUM DAILY SIGNALS", 14f, white, true)
         )
+
+        space(controlCard, 7)
 
         val limitInput = EditText(this).apply {
             setTextColor(white)
             setHintTextColor(muted)
-            hint = "Enter daily limit"
+            hint = "Enter daily signal limit"
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
             setText(prefs.getInt("daily_signal_limit", 10).toString())
             background = rounded(Color.rgb(30, 45, 70), 9)
             setPadding(dp(12), dp(10), dp(12), dp(10))
         }
 
-        addFullWidth(settingsCard, limitInput)
-        space(settingsCard, 12)
+        addFullWidth(controlCard, limitInput)
+
+        space(controlCard, 14)
 
         val notificationSwitch = Switch(this).apply {
             text = "Enable signal notifications"
@@ -470,11 +508,23 @@ class MainActivity : Activity() {
             isChecked = prefs.getBoolean("notifications_enabled", true)
         }
 
-        addFullWidth(settingsCard, notificationSwitch)
-        space(settingsCard, 14)
+        addFullWidth(controlCard, notificationSwitch)
 
-        val save = actionButton("SAVE SETTINGS")
-        save.setOnClickListener {
+        space(controlCard, 12)
+
+        addFullWidth(
+            controlCard,
+            makeText(
+                "Selected timeframe: $timeframe\nSelected market: $market",
+                12f, muted
+            )
+        )
+
+        space(controlCard, 14)
+
+        val saveButton = actionButton("SAVE SIGNAL CONTROL")
+
+        saveButton.setOnClickListener {
             val limit = limitInput.text.toString().toIntOrNull()
 
             if (limit == null || limit !in 1..500) {
@@ -496,44 +546,142 @@ class MainActivity : Activity() {
 
             Toast.makeText(
                 this,
-                "Device settings saved",
+                "Signal control preferences saved",
                 Toast.LENGTH_SHORT
             ).show()
         }
 
-        addFullWidth(settingsCard, save, 46)
-        addFullWidth(root, settingsCard)
+        addFullWidth(controlCard, saveButton, 48)
+        addFullWidth(root, controlCard)
 
-        space(root, 18)
+        space(root, 12)
 
-        addFullWidth(root, makeText("BROKER ACCOUNTS", 19f, green, true))
-        space(root, 6)
+        addFullWidth(
+            root,
+            makeText(
+                "Note: These preferences are saved on this device. " +
+                    "Backend daily-limit enforcement and real push notifications " +
+                    "are not connected by this screen yet.",
+                11f, muted
+            )
+        )
+    }
+
+    // SCREEN 2: SETTINGS
+
+    private fun showSettings() {
+        val scroll = ScrollView(this)
+
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(20), dp(16), dp(24))
+            setBackgroundColor(bg)
+        }
+
+        scroll.addView(root)
+        setContentView(scroll)
+
+        val back = actionButton("← BACK TO DASHBOARD")
+        back.setOnClickListener { showDashboard() }
+        addFullWidth(root, back, 46)
+
+        space(root, 14)
+
+        addFullWidth(root, makeText("SETTINGS", 25f, green, true))
+
+        addFullWidth(
+            root,
+            makeText(
+                "App preferences and broker account information.",
+                12f, muted
+            )
+        )
+
+        space(root, 14)
+
+        val appCard = cardLayout()
+
+        addFullWidth(
+            appCard,
+            makeText("APP PREFERENCES", 16f, green, true)
+        )
+
+        space(appCard, 10)
+
+        addFullWidth(
+            appCard,
+            makeText(
+                "Market category: $category\n" +
+                    "Selected instrument: $market\n" +
+                    "Selected timeframe: $timeframe\n" +
+                    "Mode: Educational Paper Analysis",
+                13f, white
+            )
+        )
+
+        addFullWidth(root, appCard)
+
+        space(root, 16)
+
+        addFullWidth(
+            root,
+            makeText("BROKER ACCOUNTS", 19f, green, true)
+        )
+
+        space(root, 8)
 
         val brokerCard = cardLayout()
 
         addFullWidth(
             brokerCard,
-            makeText("Upstox connection is managed by the backend.", 13f)
+            makeText("UPSTOX", 16f, white, true)
         )
 
-        space(brokerCard, 8)
+        space(brokerCard, 7)
 
         addFullWidth(
             brokerCard,
             makeText(
-                "Multi-broker account linking is not active in this screen yet. " +
-                    "It needs secure user login, broker-specific authorization " +
-                    "and backend endpoints before accounts can be connected.",
+                "Upstox market-data connection is managed by the backend.",
+                12f, muted
+            )
+        )
+
+        space(brokerCard, 12)
+
+        addFullWidth(
+            brokerCard,
+            makeText("MULTI-BROKER SUPPORT", 14f, green, true)
+        )
+
+        space(brokerCard, 6)
+
+        addFullWidth(
+            brokerCard,
+            makeText(
+                "Multiple broker account linking is planned. " +
+                    "Secure user login, separate account authorization " +
+                    "and backend endpoints are required before connecting " +
+                    "additional brokers.",
                 11f, muted
             )
         )
 
         addFullWidth(root, brokerCard)
+
+        space(root, 16)
+
+        addFullWidth(
+            root,
+            makeText(
+                "NIFTY AI PRO • Version 1.0\n" +
+                    "Educational paper-analysis application.",
+                11f, muted
+            )
+        )
     }
 
-    override fun onBackPressed() {
-        showDashboard()
-    }
+    // SCREEN 3: SIGNAL REPORT
 
     private fun showSignalReport() {
         val scroll = ScrollView(this)
@@ -554,6 +702,7 @@ class MainActivity : Activity() {
         space(root, 12)
 
         addFullWidth(root, makeText("SIGNAL REPORT", 25f, green, true))
+
         addFullWidth(
             root,
             makeText(
@@ -566,11 +715,7 @@ class MainActivity : Activity() {
 
         val content = cardLayout()
 
-        fun reportTab(
-            label: String,
-            icon: String,
-            filter: String
-        ) {
+        fun reportTab(label: String, icon: String, filter: String) {
             val button = actionButton("$icon  $label")
             button.gravity = Gravity.CENTER_VERTICAL
             button.setPadding(dp(16), dp(12), dp(12), dp(12))
@@ -593,6 +738,7 @@ class MainActivity : Activity() {
         reportTab("4. CANCELLED SIGNAL", "🚫", "CANCELLED")
 
         val overallButton = actionButton("📈  5. OVERALL SIGNAL REPORT")
+
         overallButton.setOnClickListener {
             content.removeAllViews()
             content.addView(
@@ -684,6 +830,7 @@ class MainActivity : Activity() {
                     shown++
 
                     val signal = item.optString("signal", "--")
+
                     val signalColor = when (signal) {
                         "BUY" -> green
                         "SELL" -> red
@@ -797,9 +944,7 @@ class MainActivity : Activity() {
 
                 space(target, 8)
 
-                target.addView(
-                    makeText(accuracy, 30f, green, true)
-                )
+                target.addView(makeText(accuracy, 30f, green, true))
 
                 target.addView(
                     makeText(
@@ -836,6 +981,8 @@ class MainActivity : Activity() {
             }
         }
     }
+
+    // MARKET CATEGORY AND INSTRUMENTS
 
     private fun buildCategoryButtons() {
         categoryRow.removeAllViews()
@@ -969,6 +1116,7 @@ class MainActivity : Activity() {
         }
 
         val label = makeText(name, 12f, white, true)
+
         val value = makeText("--", 12f, yellow, true).apply {
             gravity = Gravity.END
         }
@@ -993,8 +1141,10 @@ class MainActivity : Activity() {
         signalValue.text = "HOLD"
         signalValue.setTextColor(yellow)
         signalStrength.text = "Rule strength: --"
+
         signalLevels.text =
             "Entry: --\nTarget 1: --\nTarget 2: --\nStop Loss: --"
+
         signalReasons.text = "Waiting for updated paper analysis..."
 
         indicatorRows.values.forEach {
@@ -1007,6 +1157,7 @@ class MainActivity : Activity() {
         chart.setCandles(emptyList())
 
         livePrice.text = "₹ --"
+
         liveDetails.text =
             "Open: --\nHigh: --\nLow: --\nChange: --\nUpdated: --"
     }
@@ -1020,6 +1171,8 @@ class MainActivity : Activity() {
     private fun formatNumber(value: Double): String =
         if (!value.isFinite() || value.isNaN()) "--"
         else String.format(Locale.US, "%,.2f", value)
+
+    // BACKEND API
 
     private fun fetchJson(path: String): JSONObject {
         val connection =
@@ -1069,7 +1222,8 @@ class MainActivity : Activity() {
                 }
 
                 if (comm.optString("status") == "success") {
-                    commodities = comm.optJSONArray("commodities") ?: JSONArray()
+                    commodities =
+                        comm.optJSONArray("commodities") ?: JSONArray()
                 }
             } catch (e: Exception) {
                 error = e.message ?: "List API error"
@@ -1242,6 +1396,8 @@ class MainActivity : Activity() {
         }
     }
 
+    // MARKET ANALYSIS
+
     private fun fetchMarketAnalysis() {
         if (marketAnalysisLoading) return
 
@@ -1286,8 +1442,10 @@ class MainActivity : Activity() {
                 } else {
                     signalStatus.text = "● ANALYSIS NOT AVAILABLE"
                     signalStatus.setTextColor(red)
+
                     signalReasons.text =
                         error + "\nThis instrument/timeframe may not be supported by the backend."
+
                     indicatorStatus.text = "● INDICATOR DATA UNAVAILABLE"
                     indicatorStatus.setTextColor(red)
                 }
@@ -1315,6 +1473,7 @@ class MainActivity : Activity() {
 
         val signal = analysis?.optString("signal", "HOLD") ?: "HOLD"
         val score = analysis?.optInt("score", 0) ?: 0
+
         val confidence =
             analysis?.optInt("confidence_percent", 0) ?: 0
 
@@ -1330,6 +1489,7 @@ class MainActivity : Activity() {
 
         signalStatus.text =
             "● PAPER ANALYSIS • ${json.optInt("candle_count")} CANDLES"
+
         signalStatus.setTextColor(green)
 
         signalStrength.text =
@@ -1473,6 +1633,7 @@ class MainActivity : Activity() {
 
         indicatorStatus.text =
             "● 9 INDICATOR GROUPS RECEIVED • VWAP NOT USED"
+
         indicatorStatus.setTextColor(green)
 
         overview.text =
@@ -1487,6 +1648,8 @@ class MainActivity : Activity() {
                 "MACD: ${formatNumber(macd?.optDouble("macd", 0.0) ?: 0.0)}\n" +
                 "ATR 14: ${formatNumber(atr)}"
     }
+
+    // LIVE MARKET QUOTE
 
     private fun fetchQuote() {
         if (quoteLoading) return
@@ -1553,6 +1716,8 @@ class MainActivity : Activity() {
             }
         }
     }
+
+    // CANDLESTICK CHART
 
     private fun fetchCandles() {
         if (candlesLoading) return
@@ -1635,6 +1800,8 @@ class MainActivity : Activity() {
         }
     }
 
+    // BACKEND STATUS
+
     private fun checkBackend() {
         thread {
             var ok = false
@@ -1642,6 +1809,7 @@ class MainActivity : Activity() {
 
             try {
                 val json = fetchJson("/health")
+
                 ok = json.optString("status") == "healthy" ||
                     json.optString("status") == "success"
 
@@ -1662,7 +1830,10 @@ class MainActivity : Activity() {
         }
     }
 
+    // CHART VIEW
+
     inner class CandleChartView : View(this@MainActivity) {
+
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var candles: List<Candle> = emptyList()
 
@@ -1678,12 +1849,14 @@ class MainActivity : Activity() {
             if (candles.isEmpty()) {
                 paint.color = muted
                 paint.textSize = dp(14).toFloat()
+
                 canvas.drawText(
                     "Waiting for candle data...",
                     dp(14).toFloat(),
                     height / 2f,
                     paint
                 )
+
                 return
             }
 
@@ -1710,6 +1883,7 @@ class MainActivity : Activity() {
             }
 
             val spacing = (right - left) / candles.size.toFloat()
+
             val candleWidth =
                 (spacing * 0.58f).coerceAtLeast(dp(2).toFloat())
 
@@ -1754,5 +1928,9 @@ class MainActivity : Activity() {
                 paint
             )
         }
+    }
+
+    override fun onBackPressed() {
+        showDashboard()
     }
 }
