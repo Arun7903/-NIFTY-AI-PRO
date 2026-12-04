@@ -3,13 +3,20 @@ name: NIFTY AI PRO Monitor
 
 on:
   workflow_dispatch:
+
   schedule:
-    - cron: "*/15 3-10 * * 1-5"
+    - cron: "45 3 * * 1-5"
+    - cron: "*/15 4-9 * * 1-5"
+    - cron: "0 10 * * 1-5"
+
+concurrency:
+  group: nifty-ai-pro-monitor
+  cancel-in-progress: false
 
 jobs:
   monitor:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout
@@ -23,9 +30,32 @@ jobs:
       - name: Install requirements
         run: pip install -r backend/requirements.txt
 
-      - name: Run monitor
+      - name: Run NIFTY AI PRO Monitor
         working-directory: backend
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
-        run: python -c "import main; print(main.run_monitor_cycle())"
+        run: |
+          python - <<'PY'
+          import json
+          import main
+
+          results = main.run_monitor_cycle()
+
+          print(json.dumps(results, indent=2, default=str))
+
+          if not results:
+              raise SystemExit("ERROR: Monitor returned no results")
+
+          failures = [
+              item for item in results
+              if item.get("status") == "ERROR"
+          ]
+
+          if failures:
+              raise SystemExit(
+                  f"ERROR: {len(failures)} monitoring scans failed"
+              )
+
+          print("NIFTY AI PRO monitoring cycle completed.")
+          PY
