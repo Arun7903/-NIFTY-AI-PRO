@@ -17,7 +17,7 @@ import psycopg
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-# NIFTY AI PRO 9.3.0
+# NIFTY AI PRO 10.0.0
 # Educational PAPER_ANALYSIS only. No order placement is implemented.
 
 logging.basicConfig(level=logging.INFO)
@@ -27,7 +27,7 @@ IST = ZoneInfo("Asia/Kolkata")
 app = FastAPI(
     title="NIFTY AI PRO",
     description="Index, equity and commodity market data with educational paper-analysis",
-    version="9.3.0"
+    version="10.0.0"
 )
 
 TIMEFRAMES = {"5 MIN": "5", "15 MIN": "15", "30 MIN": "30", "1 HOUR": "60"}
@@ -123,7 +123,8 @@ def initialize_database():
                     ADD COLUMN IF NOT EXISTS stop_loss_hit_at TIMESTAMPTZ,
                     ADD COLUMN IF NOT EXISTS last_checked_at TIMESTAMPTZ,
                     ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ,
-                    ADD COLUMN IF NOT EXISTS candle_timestamp TIMESTAMPTZ
+                    ADD COLUMN IF NOT EXISTS candle_timestamp TIMESTAMPTZ,
+                    ADD COLUMN IF NOT EXISTS outcome_recorded_at TIMESTAMPTZ
                 """)
                 cur.execute("""
                     CREATE INDEX IF NOT EXISTS idx_ai_signal_active
@@ -158,6 +159,33 @@ def initialize_database():
                     ON ai_signal_history (market, timeframe, candle_timestamp)
                     WHERE candle_timestamp IS NOT NULL
                 """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS ai_signal_outcome_archive (
+                        id BIGSERIAL PRIMARY KEY,
+                        original_signal_id BIGINT UNIQUE NOT NULL,
+                        market VARCHAR(80) NOT NULL,
+                        timeframe VARCHAR(10) NOT NULL,
+                        signal_type VARCHAR(10) NOT NULL,
+                        outcome VARCHAR(30) NOT NULL,
+                        created_at TIMESTAMPTZ,
+                        outcome_recorded_at TIMESTAMPTZ NOT NULL,
+                        target_1_hit_at TIMESTAMPTZ,
+                        target_2_hit_at TIMESTAMPTZ,
+                        stop_loss_hit_at TIMESTAMPTZ,
+                        closed_at TIMESTAMPTZ
+                    )
+                """)
+                cur.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_signal_archive_outcome_time
+                    ON ai_signal_outcome_archive (outcome_recorded_at)
+                """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS ai_user_settings (
+                        client_id VARCHAR(128) PRIMARY KEY,
+                        selected_timeframe VARCHAR(10),
+                        updated_at TIMESTAMPTZ DEFAULT NOW()
+                    )
+                """)
         logger.info("Database initialized.")
     except Exception:
         logger.exception("Database initialization failed. API can still serve market data.")
@@ -166,6 +194,10 @@ def initialize_database():
 @app.on_event("startup")
 def startup_event():
     initialize_database()
+    try:
+        cleanup_expired_history()
+    except Exception:
+        logger.exception("Startup retention cleanup failed.")
 
 
 # ---------------- COMMON ----------------
@@ -230,14 +262,14 @@ def upstox_headers():
     return {
         "Accept": "application/json",
         "Authorization": "Bearer " + token,
-        "User-Agent": "NIFTY-AI-PRO/9.3.0 (market-data client)"
+        "User-Agent": "NIFTY-AI-PRO/10.0.0 (market-data client)"
     }
 
 
 def http_get_bytes(url, headers=None, timeout=35):
     request = Request(url, headers=headers or {
         "Accept": "*/*",
-        "User-Agent": "NIFTY-AI-PRO/9.3.0 (instrument-master client)"
+        "User-Agent": "NIFTY-AI-PRO/10.0.0 (instrument-master client)"
     }, method="GET")
     try:
         with urlopen(request, timeout=timeout) as response:
@@ -949,10 +981,15 @@ def update_signal_outcomes(market, timeframe, candles, current_price=None):
                         stop_loss_hit_at=COALESCE(stop_loss_hit_at,%s),
                         current_price=COALESCE(%s,current_price),
                         last_checked_at=%s,
-                        closed_at=COALESCE(closed_at,%s)
+                        closed_at=COALESCE(closed_at,%s),
+                        outcome_recorded_at=CASE
+                            WHEN COALESCE(%s,outcome) IN ('WIN','WIN_T1','LOSS')
+                            THEN COALESCE(outcome_recorded_at,%s)
+                            ELSE outcome_recorded_at
+                        END
                     WHERE id=%s
                 """, (status, outcome, t1_new, t2_new, sl_new,
-                      current_price, now, closed, sid))
+                      current_price, now, closed, outcome, closed or now, sid))
 
 
 # ---------------- MARKET BUNDLE ----------------
@@ -991,17 +1028,127 @@ def get_market_bundle(market, timeframe):
     return instrument, candles, indicators, quote_data, analysis
 
 
+# ---------------- RETENTION + USER TIMEFRAME SETTINGS ----------------
+
+class TimeframePreferenceRequest(BaseModel):
+    client_id: str = Field(..., min_length=8, max_length=128)
+    timeframe: str
+
+
+def validate_client_id(client_id: str):
+    value = clean_text(client_id)
+    if not 8 <= len(value) <= 128 or not all(
+        ch.isalnum() or ch in "-_" for ch in value
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="client_id must be 8-128 characters using letters, numbers, - or _."
+        )
+    return value
+
+
+def get_saved_timeframe(client_id: str):
+    client_id = validate_client_id(client_id)
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT selected_timeframe FROM ai_user_settings WHERE client_id=%s",
+                (client_id,)
+            )
+            row = cur.fetchone()
+    return row[0] if row else None
+
+
+def cleanup_expired_history():
+    """Keep signal details for 24h; retain resolved WIN/LOSS outcomes for 48h
+    from the time the outcome was declared. All steps run in one DB transaction.
+    """
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            # Backfill timestamp for resolved rows created by the previous version.
+            cur.execute("""
+                UPDATE ai_signal_history
+                SET outcome_recorded_at = COALESCE(closed_at, created_at, NOW())
+                WHERE outcome IN ('WIN','WIN_T1','LOSS')
+                  AND outcome_recorded_at IS NULL
+            """)
+
+            # Archive resolved results before removing their detailed signal rows.
+            cur.execute("""
+                INSERT INTO ai_signal_outcome_archive (
+                    original_signal_id, market, timeframe, signal_type, outcome,
+                    created_at, outcome_recorded_at, target_1_hit_at,
+                    target_2_hit_at, stop_loss_hit_at, closed_at
+                )
+                SELECT id, market, timeframe, signal_type, outcome,
+                       created_at, outcome_recorded_at, target_1_hit_at,
+                       target_2_hit_at, stop_loss_hit_at, closed_at
+                FROM ai_signal_history
+                WHERE created_at < NOW() - INTERVAL '24 hours'
+                  AND outcome IN ('WIN','WIN_T1','LOSS')
+                  AND outcome_recorded_at IS NOT NULL
+                ON CONFLICT (original_signal_id) DO NOTHING
+            """)
+
+            # All signal detail categories expire after 24h.
+            cur.execute("""
+                DELETE FROM ai_signal_history
+                WHERE created_at < NOW() - INTERVAL '24 hours'
+            """)
+
+            # Accuracy archive expires 48h after the result was declared.
+            cur.execute("""
+                DELETE FROM ai_signal_outcome_archive
+                WHERE outcome_recorded_at < NOW() - INTERVAL '48 hours'
+            """)
+        conn.commit()
+
+
+@app.get("/user-settings/timeframe/{client_id}")
+def read_timeframe_preference(client_id: str):
+    selected = get_saved_timeframe(client_id)
+    return {
+        "status": "success",
+        "client_id": client_id,
+        "selected_timeframe": selected,
+        "available_timeframes": list(TIMEFRAMES.keys()),
+        "note": "This is an installation-level preference, not an authenticated user account."
+    }
+
+
+@app.put("/user-settings/timeframe")
+def write_timeframe_preference(request: TimeframePreferenceRequest):
+    client_id = validate_client_id(request.client_id)
+    timeframe = validate_timeframe(request.timeframe)
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""
+                INSERT INTO ai_user_settings (client_id, selected_timeframe, updated_at)
+                VALUES (%s, %s, NOW())
+                ON CONFLICT (client_id) DO UPDATE SET
+                    selected_timeframe=EXCLUDED.selected_timeframe,
+                    updated_at=NOW()
+            """, (client_id, timeframe))
+        conn.commit()
+    return {
+        "status": "success",
+        "client_id": client_id,
+        "selected_timeframe": timeframe,
+        "note": "Saved for this app installation."
+    }
+
+
 # ---------------- BASIC ENDPOINTS ----------------
 
 @app.get("/")
 def home():
-    return {"app": "NIFTY AI PRO", "version": "9.3.0",
+    return {"app": "NIFTY AI PRO", "version": "10.0.0",
             "status": "running", "mode": "PAPER_ANALYSIS_ONLY"}
 
 
 @app.get("/health")
 def health():
-    return {"status": "healthy", "version": "9.3.0",
+    return {"status": "healthy", "version": "10.0.0",
             "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
@@ -1052,14 +1199,16 @@ def signals():
             "SUPPORT_RESISTANCE", "CANDLESTICK_PATTERNS", "BREAKOUT_BREAKDOWN"
         ],
         "daily_signal_limit_per_market_timeframe": daily_signal_limit(),
-        "message": "See /universe for Index, Equity and Commodity instruments."
+        "message": "See /universe for Index, Equity and Commodity instruments.",
+        "timeframe_preference_get": "/user-settings/timeframe/{client_id}",
+        "timeframe_preference_put": "/user-settings/timeframe"
     }
 
 
 @app.get("/market-data/{market}")
 def market_data(market: str):
     instrument = resolve_instrument(market)
-    return {"app": "NIFTY AI PRO", "version": "9.3.0",
+    return {"app": "NIFTY AI PRO", "version": "10.0.0",
             "status": "success", "data": quote_for_instrument(instrument)}
 
 
@@ -1069,7 +1218,7 @@ def market_candles(market: str, timeframe: str):
     tf = validate_timeframe(timeframe)
     candles = fetch_candles(instrument, tf)
     return {
-        "app": "NIFTY AI PRO", "version": "9.3.0",
+        "app": "NIFTY AI PRO", "version": "10.0.0",
         "status": "success", "market": instrument["name"],
         "symbol": instrument["symbol"], "timeframe": tf,
         "data_source": "UPSTOX_HISTORICAL_V3",
@@ -1106,7 +1255,7 @@ def _market_analysis_response(market, timeframe):
         logger.exception("Could not update signal outcomes.")
 
     return {
-        "app": "NIFTY AI PRO", "version": "9.3.0", "status": "success",
+        "app": "NIFTY AI PRO", "version": "10.0.0", "status": "success",
         "market": instrument["name"], "symbol": instrument["symbol"],
         "category": instrument.get("category"), "timeframe": timeframe,
         "mode": "PAPER_ANALYSIS", "data_source": "UPSTOX_HISTORICAL_V3",
@@ -1148,7 +1297,7 @@ def market_signal(market: str, timeframe: str):
         logger.exception("Could not update signal outcomes.")
 
     return {
-        "app": "NIFTY AI PRO", "version": "9.3.0",
+        "app": "NIFTY AI PRO", "version": "10.0.0",
         "status": "success" if len(candles) >= 200 else "waiting",
         "market": instrument["name"], "symbol": instrument["symbol"],
         "category": instrument.get("category"), "timeframe": tf,
@@ -1274,25 +1423,56 @@ def commodity_list():
 @app.get("/signal-history")
 def signal_history(
     market: Optional[str] = Query(default=None),
+    timeframe: Optional[str] = Query(default=None),
+    client_id: Optional[str] = Query(default=None),
+    category: Optional[str] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200)
 ):
     try:
+        cleanup_expired_history()
+        if timeframe:
+            timeframe = validate_timeframe(timeframe)
+        elif client_id:
+            timeframe = get_saved_timeframe(client_id)
+
+        category_value = clean_text(category).upper() if category else None
+        status_map = {
+            "ACTIVE": ("ACTIVE", "TARGET_1_HIT"),
+            "COMPLETED": ("TARGET_2_HIT", "STOP_LOSS_HIT", "STOP_AFTER_TARGET_1", "AMBIGUOUS"),
+            "SUPERSEDED": ("SUPERSEDED",),
+            "CANCELLED": ("CANCELLED",)
+        }
+        if category_value and category_value not in status_map:
+            raise HTTPException(
+                status_code=400,
+                detail="category must be ACTIVE, COMPLETED, SUPERSEDED or CANCELLED."
+            )
+
+        query = """\
+            SELECT id,market,timeframe,signal_type,entry_price,target_1,
+                   target_2,stop_loss,current_price,created_at,status,outcome,
+                   target_1_hit_at,target_2_hit_at,stop_loss_hit_at,
+                   last_checked_at,closed_at,candle_timestamp
+            FROM ai_signal_history
+            WHERE signal_type IN ('BUY','SELL')
+              AND created_at >= NOW() - INTERVAL '24 hours'
+        """
+        args = []
+        if market:
+            query += " AND market=%s"
+            args.append(normalize_market(market))
+        if timeframe:
+            query += " AND timeframe=%s"
+            args.append(timeframe)
+        if category_value:
+            statuses = status_map[category_value]
+            query += " AND status = ANY(%s)"
+            args.append(list(statuses))
+        query += " ORDER BY created_at DESC LIMIT %s"
+        args.append(limit)
+
         with get_db_connection() as conn:
             with conn.cursor() as cur:
-                query = """
-                    SELECT id,market,timeframe,signal_type,entry_price,target_1,
-                           target_2,stop_loss,current_price,created_at,status,outcome,
-                           target_1_hit_at,target_2_hit_at,stop_loss_hit_at,
-                           last_checked_at,closed_at,candle_timestamp
-                    FROM ai_signal_history
-                    WHERE signal_type IN ('BUY','SELL')
-                """
-                args = []
-                if market:
-                    query += " AND market=%s"
-                    args.append(normalize_market(market))
-                query += " ORDER BY created_at DESC LIMIT %s"
-                args.append(limit)
                 cur.execute(query, tuple(args))
                 rows = cur.fetchall()
 
@@ -1312,7 +1492,13 @@ def signal_history(
             ):
                 item[key] = value.isoformat() if hasattr(value, "isoformat") else value
             result.append(item)
-        return {"status": "success", "count": len(result), "history": result}
+        return {
+            "status": "success", "count": len(result), "history": result,
+            "retention_hours": 24, "category": category_value,
+            "timeframe_filter": timeframe
+        }
+    except HTTPException:
+        raise
     except Exception as error:
         logger.exception("Signal history request failed.")
         raise HTTPException(status_code=503, detail={
@@ -1321,53 +1507,116 @@ def signal_history(
         })
 
 
-@app.get("/signal-accuracy")
-def signal_accuracy(
-    market: Optional[str] = Query(default=None),
-    timeframe: Optional[str] = Query(default=None)
-):
+@app.post("/signal-history/{signal_id}/cancel")
+def cancel_signal(signal_id: int):
     try:
         with get_db_connection() as conn:
             with conn.cursor() as cur:
-                query = """
-                    SELECT signal_type,status,outcome,COUNT(*),
-                           COUNT(*) FILTER (WHERE target_1_hit_at IS NOT NULL),
-                           COUNT(*) FILTER (WHERE target_2_hit_at IS NOT NULL)
-                    FROM ai_signal_history
-                    WHERE signal_type IN ('BUY','SELL')
-                """
-                args = []
-                if market:
-                    query += " AND market=%s"
-                    args.append(normalize_market(market))
-                if timeframe:
-                    query += " AND timeframe=%s"
-                    args.append(validate_timeframe(timeframe))
-                query += " GROUP BY signal_type,status,outcome"
-                cur.execute(query, tuple(args))
-                rows = cur.fetchall()
-
-        report = {}
-        for direction in ("BUY", "SELL"):
-            group = [r for r in rows if r[0] == direction]
-            total = sum(r[3] for r in group)
-            wins = sum(r[3] for r in group if r[2] in ("WIN", "WIN_T1"))
-            losses = sum(r[3] for r in group if r[2] == "LOSS")
-            resolved = wins + losses
-            report[direction] = {
-                "total_saved": total, "wins": wins, "losses": losses,
-                "active": sum(r[3] for r in group if r[1] in ("ACTIVE", "TARGET_1_HIT")),
-                "ambiguous": sum(r[3] for r in group if r[1] == "AMBIGUOUS"),
-                "superseded": sum(r[3] for r in group if r[1] == "SUPERSEDED"),
-                "target_1_hits": sum(r[4] for r in group),
-                "target_2_hits": sum(r[5] for r in group),
-                "accuracy_percent": round(wins * 100 / resolved, 2) if resolved else None,
-                "accuracy_basis": "WIN/WIN_T1 divided by resolved WIN/LOSS; active, ambiguous and superseded excluded"
-            }
+                cur.execute("""
+                    UPDATE ai_signal_history
+                    SET status='CANCELLED', outcome='CANCELLED',
+                        closed_at=NOW(), last_checked_at=NOW()
+                    WHERE id=%s AND status IN ('ACTIVE','TARGET_1_HIT')
+                    RETURNING id, market, timeframe, signal_type, status, closed_at
+                """, (signal_id,))
+                row = cur.fetchone()
+            conn.commit()
+        if not row:
+            raise HTTPException(
+                status_code=404,
+                detail="Signal not found or it is no longer active."
+            )
         return {
-            "status": "success", "accuracy": report,
+            "status": "success", "signal_id": row[0], "market": row[1],
+            "timeframe": row[2], "signal": row[3], "signal_status": row[4],
+            "cancelled_at": row[5].isoformat() if row[5] else None,
+            "note": "Cancelled signals are excluded from win/loss accuracy."
+        }
+    except HTTPException:
+        raise
+    except Exception as error:
+        logger.exception("Signal cancellation failed.")
+        raise HTTPException(status_code=503, detail={
+            "message": "Could not cancel signal.",
+            "error_type": type(error).__name__
+        })
+
+
+def _accuracy_window(cur, market, timeframe, hours):
+    filters = ["outcome IN ('WIN','WIN_T1','LOSS')",
+               "outcome_recorded_at >= NOW() - (%s * INTERVAL '1 hour')"]
+    args = [hours]
+    if market:
+        filters.append("market=%s")
+        args.append(normalize_market(market))
+    if timeframe:
+        filters.append("timeframe=%s")
+        args.append(validate_timeframe(timeframe))
+    where = " AND ".join(filters)
+
+    cur.execute(f"""
+        SELECT signal_type, outcome, COUNT(*)
+        FROM (
+            SELECT signal_type, outcome, outcome_recorded_at, market, timeframe
+            FROM ai_signal_history
+            UNION ALL
+            SELECT signal_type, outcome, outcome_recorded_at, market, timeframe
+            FROM ai_signal_outcome_archive
+        ) resolved
+        WHERE {where}
+        GROUP BY signal_type, outcome
+    """, tuple(args))
+    rows = cur.fetchall()
+
+    report = {}
+    for direction in ("BUY", "SELL"):
+        group = [r for r in rows if r[0] == direction]
+        wins = sum(r[2] for r in group if r[1] in ("WIN", "WIN_T1"))
+        losses = sum(r[2] for r in group if r[1] == "LOSS")
+        resolved = wins + losses
+        report[direction] = {
+            "wins": wins,
+            "losses": losses,
+            "resolved_signals": resolved,
+            "accuracy_percent": round(wins * 100 / resolved, 2) if resolved else None
+        }
+    return report
+
+
+@app.get("/signal-accuracy")
+def signal_accuracy(
+    market: Optional[str] = Query(default=None),
+    timeframe: Optional[str] = Query(default=None),
+    client_id: Optional[str] = Query(default=None)
+):
+    try:
+        cleanup_expired_history()
+        if timeframe:
+            timeframe = validate_timeframe(timeframe)
+        elif client_id:
+            timeframe = get_saved_timeframe(client_id)
+
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                report_24h = _accuracy_window(cur, market, timeframe, 24)
+                report_48h = _accuracy_window(cur, market, timeframe, 48)
+
+        return {
+            "status": "success",
+            "accuracy_24h": report_24h,
+            "accuracy_48h": report_48h,
+            "accuracy": report_48h,
+            "filters": {"market": market, "timeframe": timeframe},
+            "accuracy_basis": "WIN and WIN_T1 count as wins; LOSS counts as loss. ACTIVE, TARGET_1_HIT, AMBIGUOUS, SUPERSEDED and CANCELLED are excluded.",
+            "retention": {
+                "signal_details_hours": 24,
+                "resolved_outcome_hours": 48,
+                "48h_clock_starts": "when the result is declared"
+            },
             "note": "Historical paper-analysis statistics only; not a prediction of future results. HOLD excluded."
         }
+    except HTTPException:
+        raise
     except Exception as error:
         logger.exception("Signal accuracy request failed.")
         raise HTTPException(status_code=503, detail={
@@ -1453,6 +1702,10 @@ def configured_monitor_markets():
 def run_monitor_cycle():
     """One scan. Run this in a dedicated Render Background Worker."""
     initialize_database()
+    try:
+        cleanup_expired_history()
+    except Exception:
+        logger.exception("Scheduled retention cleanup failed.")
     results = []
     for market in configured_monitor_markets():
         for timeframe in TIMEFRAMES:
