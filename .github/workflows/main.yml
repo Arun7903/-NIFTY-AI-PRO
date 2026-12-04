@@ -3,7 +3,9 @@ name: NIFTY AI PRO Background Monitor
 
 on:
   schedule:
-    - cron: "*/5 3-10 * * 1-5"
+    # Every 5 minutes during Indian market hours (UTC)
+    - cron: "*/5 3-9 * * 1-5"
+    - cron: "0 10 * * 1-5"
   workflow_dispatch:
 
 permissions:
@@ -26,11 +28,33 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt
+          pip install -r backend/requirements.txt
 
       - name: Run market monitoring
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
         run: |
-          python -c "from backend.main import run_monitor_cycle; run_monitor_cycle()"
+          python - <<'PY'
+          import os
+          from datetime import datetime, time
+          from zoneinfo import ZoneInfo
+
+          if not os.getenv("DATABASE_URL"):
+              raise RuntimeError("DATABASE_URL secret is missing")
+
+          if not os.getenv("UPSTOX_ACCESS_TOKEN"):
+              raise RuntimeError("UPSTOX_ACCESS_TOKEN secret is missing")
+
+          now = datetime.now(ZoneInfo("Asia/Kolkata"))
+
+          if now.weekday() >= 5 or not (
+              time(9, 15) <= now.time().replace(tzinfo=None) <= time(15, 30)
+          ):
+              print("Outside NSE market hours. Monitoring skipped.")
+          else:
+              from backend.main import run_monitor_cycle
+              print("Starting NIFTY AI PRO monitoring...")
+              run_monitor_cycle()
+              print("Monitoring cycle completed.")
+          PY
