@@ -2,3 +2,4 @@ fastapi
 uvicorn[standard]
 upstox-python-sdk
 psycopg[binary]
+cryptography>=44.0.0
