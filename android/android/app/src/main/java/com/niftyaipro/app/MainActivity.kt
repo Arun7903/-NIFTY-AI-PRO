@@ -1126,7 +1126,8 @@ class MainActivity : Activity() {
 
         val label = makeText(name, 12f, white, true)
 
-        val value = makeText(name = "", size = 12f, color = yellow, bold = true).apply {
+        // FIXED: makeText() uses value, size, color and bold parameters.
+        val value = makeText("", 12f, yellow, true).apply {
             gravity = Gravity.END
         }
 
