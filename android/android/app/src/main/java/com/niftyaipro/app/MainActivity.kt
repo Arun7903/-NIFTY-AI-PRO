@@ -219,21 +219,9 @@ class MainActivity : Activity() {
         backendStatus = makeText("● CHECKING BACKEND...", 12f, yellow, true)
         addFullWidth(root, backendStatus)
 
-        // Three separate dashboard buttons
+        // SIGNAL REPORT BUTTON - TOP
 
         space(root, 12)
-
-        val signalControlButton = actionButton("🎛  SIGNAL CONTROL")
-        signalControlButton.setOnClickListener { showSignalControl() }
-        addFullWidth(root, signalControlButton, 48)
-
-        space(root, 8)
-
-        val settingsButton = actionButton("⚙  SETTINGS")
-        settingsButton.setOnClickListener { showSettings() }
-        addFullWidth(root, settingsButton, 48)
-
-        space(root, 8)
 
         val reportButton = actionButton("📊  SIGNAL REPORT")
         reportButton.setOnClickListener { showSignalReport() }
@@ -445,6 +433,20 @@ class MainActivity : Activity() {
                 10f, muted
             )
         )
+
+        // BOTTOM DASHBOARD BUTTONS
+
+        space(root, 15)
+
+        val signalControlButton = actionButton("🎛  SIGNAL CONTROL")
+        signalControlButton.setOnClickListener { showSignalControl() }
+        addFullWidth(root, signalControlButton, 48)
+
+        space(root, 8)
+
+        val settingsButton = actionButton("⚙  SETTINGS")
+        settingsButton.setOnClickListener { showSettings() }
+        addFullWidth(root, settingsButton, 48)
     }
 
     // SCREEN 1: SIGNAL CONTROL
