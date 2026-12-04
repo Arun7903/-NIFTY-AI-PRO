@@ -24,6 +24,9 @@ import kotlin.concurrent.thread
 
 class MainActivity : Activity() {
 
+    private var currentScreen = "DASHBOARD"
+    private var exitDialogOpen = false
+
     private val baseUrl = "https://nifty-ai-pro-axk8.onrender.com"
 
     private val bg = Color.rgb(8, 15, 32)
@@ -193,6 +196,8 @@ class MainActivity : Activity() {
     // DASHBOARD
 
     private fun showDashboard() {
+        currentScreen = "DASHBOARD"
+
         val scroll = ScrollView(this)
 
         root = LinearLayout(this).apply {
@@ -218,8 +223,6 @@ class MainActivity : Activity() {
 
         backendStatus = makeText("● CHECKING BACKEND...", 12f, yellow, true)
         addFullWidth(root, backendStatus)
-
-        // SIGNAL REPORT BUTTON - TOP
 
         space(root, 12)
 
@@ -434,8 +437,6 @@ class MainActivity : Activity() {
             )
         )
 
-        // BOTTOM DASHBOARD BUTTONS
-
         space(root, 15)
 
         val signalControlButton = actionButton("🎛  SIGNAL CONTROL")
@@ -452,6 +453,8 @@ class MainActivity : Activity() {
     // SCREEN 1: SIGNAL CONTROL
 
     private fun showSignalControl() {
+        currentScreen = "SIGNAL_CONTROL"
+
         val scroll = ScrollView(this)
 
         root = LinearLayout(this).apply {
@@ -572,6 +575,8 @@ class MainActivity : Activity() {
     // SCREEN 2: SETTINGS
 
     private fun showSettings() {
+        currentScreen = "SETTINGS"
+
         val scroll = ScrollView(this)
 
         root = LinearLayout(this).apply {
@@ -686,6 +691,8 @@ class MainActivity : Activity() {
     // SCREEN 3: SIGNAL REPORT
 
     private fun showSignalReport() {
+        currentScreen = "REPORT"
+
         val scroll = ScrollView(this)
 
         root = LinearLayout(this).apply {
@@ -1119,7 +1126,7 @@ class MainActivity : Activity() {
 
         val label = makeText(name, 12f, white, true)
 
-        val value = makeText("--", 12f, yellow, true).apply {
+        val value = makeText(name = "", size = 12f, color = yellow, bold = true).apply {
             gravity = Gravity.END
         }
 
@@ -1932,7 +1939,36 @@ class MainActivity : Activity() {
         }
     }
 
+    // EXIT CONFIRMATION AND BACK BUTTON
+
+    private fun showExitConfirmation() {
+        if (exitDialogOpen) return
+
+        exitDialogOpen = true
+
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Exit NIFTY AI PRO?")
+            .setMessage("Kya aap application band karna chahte hain?")
+            .setPositiveButton("YES") { _, _ ->
+                finish()
+            }
+            .setNegativeButton("NO") { dialog, _ ->
+                dialog.dismiss()
+            }
+            .setOnDismissListener {
+                exitDialogOpen = false
+            }
+            .show()
+    }
+
+    @Suppress("DEPRECATION")
     override fun onBackPressed() {
-        showDashboard()
+        if (isFinishing) return
+
+        if (currentScreen == "DASHBOARD") {
+            showExitConfirmation()
+        } else {
+            showDashboard()
+        }
     }
 }
