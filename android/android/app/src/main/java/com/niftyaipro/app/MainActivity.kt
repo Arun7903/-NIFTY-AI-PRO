@@ -1704,7 +1704,7 @@ private fun fetchQuote() {
                 val stamp = data.optString("timestamp", "--")    
   
                 liveStatus.text =    
-                    if (live) "● UPSTOX LIVE DATA" else "● DATA RECEIVED"    
+                    if (live) "● LIVE DATA" else "● DATA RECEIVED"    
   
                 liveStatus.setTextColor(if (live) green else yellow)    
   
