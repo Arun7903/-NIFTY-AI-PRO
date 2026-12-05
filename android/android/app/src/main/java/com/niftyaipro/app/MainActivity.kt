@@ -271,7 +271,7 @@ private fun showDashboard() {
   
     val quoteCard = cardLayout()    
   
-    liveStatus = makeText("● CONNECTING TO UPSTOX", 12f, yellow, true)    
+    liveStatus = makeText("● LIVE DATA", 12f, yellow, true)    
     addFullWidth(quoteCard, liveStatus)    
   
     space(quoteCard, 7)    
