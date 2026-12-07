@@ -14,6 +14,7 @@ import android.net.Uri
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import com.google.firebase.auth.FirebaseAuth
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -101,6 +102,12 @@ private val autoRefresh = object : Runnable {
   
 override fun onCreate(savedInstanceState: Bundle?) {    
     super.onCreate(savedInstanceState)    
+
+    if (FirebaseAuth.getInstance().currentUser == null) {
+        startActivity(android.content.Intent(this, AuthActivity::class.java))
+        finish()
+        return
+    }
   
     val savedTimeframe =    
         prefs.getString("selected_timeframe", "5 MIN") ?: "5 MIN"    
@@ -218,6 +225,25 @@ private fun showDashboard() {
         )    
     )    
   
+    
+    val accountRow = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
+    val signedInUser = FirebaseAuth.getInstance().currentUser?.email
+        ?: FirebaseAuth.getInstance().currentUser?.phoneNumber
+        ?: "Account signed in"
+    val accountLabel = makeText("SIGNED IN: $signedInUser", 10f, muted, true)
+    accountRow.addView(accountLabel, LinearLayout.LayoutParams(0, dp(42), 1f))
+    val logoutButton = actionButton("LOG OUT")
+    logoutButton.setOnClickListener {
+        handler.removeCallbacks(autoRefresh)
+        FirebaseAuth.getInstance().signOut()
+        startActivity(android.content.Intent(this, AuthActivity::class.java))
+        finish()
+    }
+    accountRow.addView(logoutButton, LinearLayout.LayoutParams(dp(92), dp(42)))
+    addFullWidth(root, accountRow)
     space(root, 8)    
   
     backendStatus = makeText("● CHECKING BACKEND...", 12f, yellow, true)    
