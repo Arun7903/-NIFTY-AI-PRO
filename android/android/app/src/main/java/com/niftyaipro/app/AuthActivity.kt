@@ -415,11 +415,15 @@ class AuthActivity : Activity() {
                 }
             }
 
+            // Force the Firebase reCAPTCHA verification path on Android.
+            // This avoids relying on Play Integrity app verification on devices where
+            // Play services/device attestation is unavailable or misconfigured.
             val options = PhoneAuthOptions.newBuilder(auth)
                 .setPhoneNumber(phone)
                 .setTimeout(60L, TimeUnit.SECONDS)
                 .setActivity(this)
                 .setCallbacks(callbacks)
+                .setForceRecaptchaFlow(true)
                 .build()
             PhoneAuthProvider.verifyPhoneNumber(options)
         } catch (e: Throwable) {
