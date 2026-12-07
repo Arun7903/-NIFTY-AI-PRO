@@ -20,8 +20,8 @@ import java.util.concurrent.TimeUnit
 
 class AuthActivity : Activity() {
     private val auth by lazy { FirebaseAuth.getInstance() }
-    private val bg = Color.rgb(8, 15, 32)
-    private val card = Color.rgb(18, 29, 52)
+    private val bg = Color.rgb(5, 43, 27)
+    private val card = Color.rgb(13, 66, 43)
     private val blue = Color.rgb(45, 130, 255)
     private val green = Color.rgb(35, 210, 135)
     private val white = Color.WHITE
@@ -348,8 +348,8 @@ class AuthActivity : Activity() {
                 .setCallbacks(callbacks)
                 .build()
             PhoneAuthProvider.verifyPhoneNumber(options)
-        } catch (e: Exception) {
-            showMessage("Could not start OTP verification: " +
+        } catch (e: Throwable) {
+            showMessage("OTP start error: " +
                 (e.localizedMessage ?: e.javaClass.simpleName))
         }
     }
