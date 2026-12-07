@@ -224,6 +224,7 @@ class AuthActivity : Activity() {
         }
 
         if (isSignUp) {
+            showMessage("Creating your account...")
             auth.createUserWithEmailAndPassword(email, password)
                 .addOnCompleteListener(this) { result ->
                     if (!result.isSuccessful) {
