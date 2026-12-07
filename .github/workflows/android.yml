@@ -4,8 +4,11 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - 'android/android/**'
+      - 'android/**'
       - '.github/workflows/android.yml'
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -26,23 +29,42 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Create debug keystore for Firebase SHA-1
+      - name: Prepare signing key
+        shell: bash
+        env:
+          SIGNING_KEY_BASE64: ${{ secrets.SIGNING_KEY_BASE64 }}
+          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           mkdir -p "$HOME/.android"
-          keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias AndroidDebugKey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          if [ -n "$SIGNING_KEY_BASE64" ]; then
+            echo "$SIGNING_KEY_BASE64" | base64 --decode > "$HOME/.android/nifty-release.keystore"
+            echo "NIFTY_SIGNING_STORE_FILE=$HOME/.android/nifty-release.keystore" >> "$GITHUB_ENV"
+            echo "NIFTY_SIGNING_STORE_PASSWORD=$SIGNING_STORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "NIFTY_SIGNING_KEY_ALIAS=$SIGNING_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "NIFTY_SIGNING_KEY_PASSWORD=$SIGNING_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Using the configured persistent signing key."
+          else
+            keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias AndroidDebugKey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            echo "WARNING: No persistent signing key configured; this APK may not update an APK signed by a different key."
+          fi
 
-      - name: Print Firebase SHA fingerprints
+      - name: Print signing fingerprints
         run: |
-          gradle -p android/android :app:signingReport
-          keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias AndroidDebugKey | grep -E "SHA1:|SHA256:"
+          if [ -f "$HOME/.android/nifty-release.keystore" ]; then
+            keytool -list -v -keystore "$HOME/.android/nifty-release.keystore" -storepass "$NIFTY_SIGNING_STORE_PASSWORD" -alias "$NIFTY_SIGNING_KEY_ALIAS" | grep -E "SHA1:|SHA256:"
+          else
+            keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias AndroidDebugKey | grep -E "SHA1:|SHA256:"
+          fi
 
       - name: Build APK
-        run: gradle -p android/android assembleDebug
+        run: gradle -p android assembleDebug
 
       - name: Diagnose APK
         shell: bash
         run: |
-          APK="android/android/app/build/outputs/apk/debug/app-debug.apk"
+          APK="android/app/build/outputs/apk/debug/app-debug.apk"
           test -f "$APK"
           echo "APK file:"
           ls -lh "$APK"
@@ -58,4 +80,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: NIFTY-AI-PRO-APK
-          path: android/android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
