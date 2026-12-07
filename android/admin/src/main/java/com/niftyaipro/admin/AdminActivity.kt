@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
+import android.graphics.drawable.GradientDrawable
 import android.widget.*
 import org.json.JSONObject
 import org.json.JSONArray
@@ -14,12 +15,14 @@ import java.net.URL
 import java.net.URLEncoder
 
 class AdminActivity : Activity() {
-    private val bg = Color.rgb(5, 13, 25)
-    private val card = Color.rgb(16, 29, 47)
-    private val green = Color.rgb(35, 210, 135)
-    private val blue = Color.rgb(45, 130, 255)
-    private val white = Color.WHITE
-    private val muted = Color.rgb(155, 172, 198)
+    private val bg = Color.rgb(5, 15, 29)
+    private val card = Color.rgb(14, 30, 49)
+    private val header = Color.rgb(19, 48, 69)
+    private val green = Color.rgb(43, 222, 165)
+    private val blue = Color.rgb(43, 126, 245)
+    private val white = Color.rgb(244, 249, 255)
+    private val muted = Color.rgb(161, 181, 204)
+    private val line = Color.rgb(38, 67, 91)
     private lateinit var root: LinearLayout
     private lateinit var status: TextView
     private var token: String? = null
@@ -27,6 +30,14 @@ class AdminActivity : Activity() {
     private lateinit var search: EditText
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private fun rounded(color: Int, stroke: Int? = null) = GradientDrawable().apply {
+        setColor(color); cornerRadius = dp(12).toFloat()
+        if (stroke != null) setStroke(dp(1), stroke)
+    }
+    private fun safe(u: JSONObject, key: String): String {
+        val value = u.opt(key)
+        return if (value == null || value == JSONObject.NULL || value.toString() == "null" || value.toString().isBlank()) "—" else value.toString()
+    }
     private fun text(value: String, size: Float, color: Int = white, bold: Boolean = false) =
         TextView(this).apply {
             text = value; textSize = size; setTextColor(color)
@@ -36,7 +47,7 @@ class AdminActivity : Activity() {
     private fun field(hintText: String, password: Boolean = false) = EditText(this).apply {
         hint = hintText; setHintTextColor(muted); setTextColor(white); textSize = 15f
         setSingleLine(true); setPadding(dp(14), dp(10), dp(14), dp(10))
-        setBackgroundColor(card)
+        background = rounded(card, line)
         if (password) inputType = 129 else inputType = 33
     }
     private fun add(parent: LinearLayout, view: View, height: Int = -2) {
@@ -135,10 +146,11 @@ class AdminActivity : Activity() {
             else counts[2]++
             if (u.optBoolean("disabled")) counts[3]++
         }
-        val stats = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(12)); setBackgroundColor(card) }
+        val stats = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(12)); background = rounded(card, line) }
         add(root, stats)
-        add(stats, text("TOTAL USERS     ${counts[0]}     •     VERIFIED     ${counts[1]}", 14f, green, true))
-        add(stats, text("PENDING EMAIL     ${counts[2]}     •     DISABLED     ${counts[3]}", 13f, muted))
+        add(stats, text("TOTAL USERS       ${counts[0]}", 14f, green, true))
+        add(stats, text("VERIFIED             ${counts[1]}       •       PENDING EMAIL       ${counts[2]}", 12f, muted))
+        add(stats, text("DISABLED              ${counts[3]}", 12f, muted))
         search = field("Search name, email, mobile or UID")
         add(root, search, 54)
         search.addTextChangedListener(object : android.text.TextWatcher {
@@ -153,28 +165,76 @@ class AdminActivity : Activity() {
 
     private fun renderUsers() {
         val q = if (::search.isInitialized) search.text.toString().trim().lowercase() else ""
-        val old = root.findViewWithTag<LinearLayout>("user-list")
+        val old = root.findViewWithTag<HorizontalScrollView>("user-table")
         if (old != null) root.removeView(old)
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; tag = "user-list" }
+
+        val tableContent = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(1), dp(1), dp(1), dp(1))
+            background = rounded(line)
+        }
+        val columns = listOf(
+            "NAME" to 150,
+            "EMAIL" to 230,
+            "MOBILE" to 140,
+            "EMAIL STATUS" to 130,
+            "ACCOUNT" to 110,
+            "UID" to 230
+        )
+        fun tableRow(values: List<String>, isHeader: Boolean, index: Int = 0) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setBackgroundColor(if (isHeader) header else if (index % 2 == 0) card else Color.rgb(10, 24, 41))
+            }
+            values.forEachIndexed { col, value ->
+                val cell = TextView(this).apply {
+                    text = value
+                    textSize = if (isHeader) 11f else 12f
+                    setTextColor(if (isHeader) green else if (col == 3 && value == "VERIFIED") green else if (col == 4 && value == "ACTIVE") green else white)
+                    if (isHeader) setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), dp(14), dp(12), dp(14))
+                    maxLines = 2
+                }
+                row.addView(cell, LinearLayout.LayoutParams(dp(columns[col].second), dp(if (isHeader) 48 else 66)))
+                if (col < values.lastIndex) {
+                    val divider = View(this).apply { setBackgroundColor(line) }
+                    row.addView(divider, LinearLayout.LayoutParams(dp(1), dp(if (isHeader) 48 else 66)))
+                }
+            }
+            tableContent.addView(row)
+            val separator = View(this).apply { setBackgroundColor(line) }
+            tableContent.addView(separator, LinearLayout.LayoutParams(-1, dp(1)))
+        }
+
+        tableRow(columns.map { it.first }, true)
+        var shown = 0
         for (i in 0 until users.length()) {
             val u = users.optJSONObject(i) ?: continue
-            val values = listOf("display_name", "email", "phone_number", "uid")
-            val matches = values.any { u.optString(it).lowercase().contains(q) }
-            if (!matches) continue
-            val item = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(12), dp(14), dp(12))
-                setBackgroundColor(card)
-            }
-            val name = u.optString("display_name").ifBlank { "Name not available" }
-            add(item, text(name, 17f, white, true))
-            add(item, text("Email: ${u.optString("email", "—")}", 13f, muted))
-            add(item, text("Mobile: ${u.optString("phone_number", "—")}", 13f, muted))
-            add(item, text("Email: ${if (u.optBoolean("email_verified")) "Verified" else "Pending"}   •   Account: ${if (u.optBoolean("disabled")) "Disabled" else "Active"}", 12f, green))
-            add(item, text("UID: ${u.optString("uid")}", 10f, muted))
-            add(list, item)
-            val gap = View(this); add(list, gap, 7)
+            val name = safe(u, "display_name")
+            val email = safe(u, "email")
+            val mobile = safe(u, "phone_number")
+            val uid = safe(u, "uid")
+            val verified = if (u.optBoolean("email_verified")) "VERIFIED" else "PENDING"
+            val account = if (u.optBoolean("disabled")) "DISABLED" else "ACTIVE"
+            val searchable = listOf(name, email, mobile, uid).joinToString(" ").lowercase()
+            if (!searchable.contains(q)) continue
+            tableRow(listOf(name, email, mobile, verified, account, uid), false, shown)
+            shown++
         }
-        add(root, list)
+        if (shown == 0) {
+            val empty = text("No users found", 14f, muted).apply { gravity = Gravity.CENTER; setPadding(dp(16), dp(24), dp(16), dp(24)) }
+            tableContent.addView(empty)
+        }
+
+        val horizontal = HorizontalScrollView(this).apply {
+            tag = "user-table"
+            isHorizontalScrollBarEnabled = true
+            addView(tableContent)
+        }
+        add(root, text("USER DIRECTORY  •  Swipe sideways to view all columns", 12f, muted, true))
+        add(root, horizontal)
     }
 
     private fun refreshUsers() {
