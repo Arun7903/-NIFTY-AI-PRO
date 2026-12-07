@@ -10,6 +10,7 @@ import android.view.View
 import android.widget.*
 import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.PhoneAuthCredential
 import com.google.firebase.auth.PhoneAuthOptions
 import com.google.firebase.auth.PhoneAuthProvider
@@ -29,10 +30,8 @@ class AuthActivity : Activity() {
     private lateinit var phoneInput: EditText
     private lateinit var otpInput: EditText
     private lateinit var message: TextView
-    private lateinit var accountButton: TextView
     private var isSignUp = false
     private var verificationId: String? = null
-    private var resendToken: PhoneAuthProvider.ForceResendingToken? = null
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun panel(color: Int) = GradientDrawable().apply {
@@ -76,6 +75,7 @@ class AuthActivity : Activity() {
         parent.addView(view, LinearLayout.LayoutParams(-1, if (h == -2) -2 else dp(h)))
     }
     private fun showMessage(text: String, success: Boolean = false) {
+        if (!::message.isInitialized) return
         message.text = text
         message.setTextColor(if (success) green else Color.rgb(255, 190, 65))
     }
@@ -84,11 +84,19 @@ class AuthActivity : Activity() {
         finish()
     }
 
+    private fun isEmailPasswordAccount(user: FirebaseUser): Boolean =
+        user.providerData.any { it.providerId == "password" }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (auth.currentUser != null) {
-            openDashboard()
-            return
+        val user = auth.currentUser
+        if (user != null) {
+            if (isEmailPasswordAccount(user) && !user.isEmailVerified) {
+                auth.signOut()
+            } else {
+                openDashboard()
+                return
+            }
         }
         render()
     }
@@ -144,7 +152,7 @@ class AuthActivity : Activity() {
             add(box, forgot)
         }
 
-        accountButton = label(
+        val accountButton = label(
             if (isSignUp) "Already have an account? LOGIN" else "New user? CREATE ACCOUNT",
             13f, blue, true
         ).apply {
@@ -174,7 +182,7 @@ class AuthActivity : Activity() {
         message = label("Your account is protected by Firebase Authentication.", 12f, muted)
         add(content, message)
         gap(content, 20)
-        add(content, label("Use your own account credentials. Never share your OTP.", 11f, muted))
+        add(content, label("Email verification uses a link sent to your inbox. Never share your OTP.", 11f, muted))
     }
 
     private fun emailLogin() {
@@ -188,14 +196,63 @@ class AuthActivity : Activity() {
             showMessage("Password must be at least 6 characters.")
             return
         }
-        val task = if (isSignUp) auth.createUserWithEmailAndPassword(email, password)
-                   else auth.signInWithEmailAndPassword(email, password)
-        task.addOnCompleteListener(this) { result ->
-            if (result.isSuccessful) {
-                openDashboard()
-            } else {
-                showMessage(result.exception?.localizedMessage ?: "Authentication failed.")
-            }
+
+        if (isSignUp) {
+            auth.createUserWithEmailAndPassword(email, password)
+                .addOnCompleteListener(this) { result ->
+                    if (!result.isSuccessful) {
+                        showMessage(result.exception?.localizedMessage ?: "Account creation failed.")
+                        return@addOnCompleteListener
+                    }
+                    val user = auth.currentUser
+                    if (user == null) {
+                        showMessage("Account created. Please login and request verification email.")
+                        isSignUp = false
+                        render()
+                        return@addOnCompleteListener
+                    }
+                    user.sendEmailVerification().addOnCompleteListener(this) { mailResult ->
+                        auth.signOut()
+                        isSignUp = false
+                        render()
+                        if (mailResult.isSuccessful) {
+                            showMessage("Verification link sent to $email. Verify your email, then LOGIN.", true)
+                        } else {
+                            showMessage("Account created, but verification email could not be sent: " +
+                                (mailResult.exception?.localizedMessage ?: "Please login to retry."))
+                        }
+                    }
+                }
+        } else {
+            auth.signInWithEmailAndPassword(email, password)
+                .addOnCompleteListener(this) { result ->
+                    if (!result.isSuccessful) {
+                        showMessage(result.exception?.localizedMessage ?: "Authentication failed.")
+                        return@addOnCompleteListener
+                    }
+                    val user = auth.currentUser
+                    if (user == null) {
+                        showMessage("Login failed. Please try again.")
+                        return@addOnCompleteListener
+                    }
+                    user.reload().addOnCompleteListener(this) {
+                        val refreshedUser = auth.currentUser
+                        if (refreshedUser?.isEmailVerified == true) {
+                            openDashboard()
+                        } else {
+                            val pendingUser = refreshedUser ?: user
+                            pendingUser.sendEmailVerification().addOnCompleteListener(this) { mailResult ->
+                                auth.signOut()
+                                if (mailResult.isSuccessful) {
+                                    showMessage("Email is not verified. A new verification link was sent. Verify it, then LOGIN.")
+                                } else {
+                                    showMessage("Email is not verified. Check your inbox or try again. " +
+                                        (mailResult.exception?.localizedMessage ?: ""))
+                                }
+                            }
+                        }
+                    }
+                }
         }
     }
 
@@ -225,26 +282,49 @@ class AuthActivity : Activity() {
             return
         }
         showMessage("Sending OTP...")
-        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                signInWithPhoneCredential(credential)
+        try {
+            val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+                override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) signInWithPhoneCredential(credential)
+                    }
+                }
+                override fun onVerificationFailed(e: FirebaseException) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            showMessage(e.localizedMessage ?: "Phone verification failed.")
+                        }
+                    }
+                }
+                override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            verificationId = id
+                            showMessage("OTP sent. Enter the 6-digit code.", true)
+                        }
+                    }
+                }
+                override fun onCodeAutoRetrievalTimeOut(id: String) {
+                    runOnUiThread {
+                        if (!isFinishing && !isDestroyed) {
+                            verificationId = id
+                            showMessage("Auto retrieval timed out. Enter the SMS OTP manually.")
+                        }
+                    }
+                }
             }
-            override fun onVerificationFailed(e: FirebaseException) {
-                showMessage(e.localizedMessage ?: "Phone verification failed.")
-            }
-            override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
-                verificationId = id
-                resendToken = token
-                showMessage("OTP sent. Enter the 6-digit code.", true)
-            }
+
+            val options = PhoneAuthOptions.newBuilder(auth)
+                .setPhoneNumber(phone)
+                .setTimeout(60L, TimeUnit.SECONDS)
+                .setActivity(this)
+                .setCallbacks(callbacks)
+                .build()
+            PhoneAuthProvider.verifyPhoneNumber(options)
+        } catch (e: Exception) {
+            showMessage("Could not start OTP verification: " +
+                (e.localizedMessage ?: e.javaClass.simpleName))
         }
-        val options = PhoneAuthOptions.newBuilder(auth)
-            .setPhoneNumber(phone)
-            .setTimeout(60L, TimeUnit.SECONDS)
-            .setActivity(this)
-            .setCallbacks(callbacks)
-            .build()
-        PhoneAuthProvider.verifyPhoneNumber(options)
     }
 
     private fun verifyOtp() {
@@ -254,11 +334,15 @@ class AuthActivity : Activity() {
             showMessage("First tap SEND OTP.")
             return
         }
-        if (code.length != 6) {
+        if (code.length != 6 || !code.all { it.isDigit() }) {
             showMessage("Enter the 6-digit OTP.")
             return
         }
-        signInWithPhoneCredential(PhoneAuthProvider.getCredential(id, code))
+        try {
+            signInWithPhoneCredential(PhoneAuthProvider.getCredential(id, code))
+        } catch (e: Exception) {
+            showMessage(e.localizedMessage ?: "Invalid OTP. Please try again.")
+        }
     }
 
     private fun signInWithPhoneCredential(credential: PhoneAuthCredential) {
