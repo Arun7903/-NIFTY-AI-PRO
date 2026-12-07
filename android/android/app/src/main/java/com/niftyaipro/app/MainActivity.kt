@@ -29,8 +29,8 @@ private var exitDialogOpen = false
   
 private val baseUrl = "https://nifty-ai-pro-axk8.onrender.com"    
   
-private val bg = Color.rgb(5, 43, 27)    
-private val card = Color.rgb(13, 66, 43)    
+private val bg = Color.rgb(10, 18, 35)    
+private val card = Color.rgb(22, 35, 58)    
 private val blue = Color.rgb(45, 130, 255)    
 private val green = Color.rgb(35, 210, 135)    
 private val white = Color.WHITE    
