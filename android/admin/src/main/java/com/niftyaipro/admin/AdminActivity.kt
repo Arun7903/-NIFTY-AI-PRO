@@ -1,6 +1,7 @@
 package com.niftyaipro.admin
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
@@ -179,9 +180,10 @@ class AdminActivity : Activity() {
             "MOBILE" to 140,
             "EMAIL STATUS" to 130,
             "ACCOUNT" to 110,
-            "UID" to 230
+            "UID" to 230,
+            "ACTION" to 110
         )
-        fun tableRow(values: List<String>, isHeader: Boolean, index: Int = 0) {
+        fun tableRow(values: List<String>, isHeader: Boolean, index: Int = 0, onDelete: (() -> Unit)? = null) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -193,6 +195,7 @@ class AdminActivity : Activity() {
                     textSize = if (isHeader) 11f else 12f
                     setTextColor(if (isHeader) green else if (col == 3 && value == "VERIFIED") green else if (col == 4 && value == "ACTIVE") green else white)
                     if (isHeader) setTypeface(null, Typeface.BOLD)
+                    if (!isHeader && col == values.lastIndex && onDelete != null) { setTextColor(Color.RED); setTypeface(null, Typeface.BOLD); isClickable = true; setOnClickListener { onDelete() } }
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(12), dp(14), dp(12), dp(14))
                     maxLines = 2
@@ -220,7 +223,7 @@ class AdminActivity : Activity() {
             val account = if (u.optBoolean("disabled")) "DISABLED" else "ACTIVE"
             val searchable = listOf(name, email, mobile, uid).joinToString(" ").lowercase()
             if (!searchable.contains(q)) continue
-            tableRow(listOf(name, email, mobile, verified, account, uid), false, shown)
+            tableRow(listOf(name, email, mobile, verified, account, uid, "DELETE"), false, shown) { confirmDelete(uid, name, email) }
             shown++
         }
         if (shown == 0) {
@@ -235,6 +238,26 @@ class AdminActivity : Activity() {
         }
         add(root, text("USER DIRECTORY  •  Swipe sideways to view all columns", 12f, muted, true))
         add(root, horizontal)
+    }
+
+    private fun confirmDelete(uid: String, name: String, email: String) {
+        AlertDialog.Builder(this).setTitle("Delete user account?")
+            .setMessage("Permanently delete this Firebase account?\n\nName: " + name + "\nEmail: " + email + "\n\nThis cannot be undone.")
+            .setNegativeButton("CANCEL", null)
+            .setPositiveButton("DELETE PERMANENTLY") { _, _ -> deleteUser(uid) }.show()
+    }
+    private fun deleteUser(uid: String) {
+        val current = token ?: run { showLogin(); return }
+        status.text = "Deleting user account..."
+        Thread {
+            try {
+                request("DELETE", BuildConfig.BACKEND_URL + "/admin/api/users/" + URLEncoder.encode(uid, "UTF-8"), bearer = current)
+                val result = request("GET", BuildConfig.BACKEND_URL + "/admin/api/users", bearer = current)
+                runOnUiThread { showDashboard(result.optJSONArray("users") ?: JSONArray()); status.text = "User account deleted successfully."; status.setTextColor(green) }
+            } catch (ex: Exception) {
+                runOnUiThread { status.text = ex.message ?: "Could not delete user."; status.setTextColor(Color.RED) }
+            }
+        }.start()
     }
 
     private fun refreshUsers() {
