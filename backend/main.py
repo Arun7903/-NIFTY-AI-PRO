@@ -1859,22 +1859,73 @@ button.secondary{background:#263750}.row{display:flex;gap:10px;flex-wrap:wrap}.r
 <div class="stats"><div class="stat"><span class="muted">Total users loaded</span><b id="total">0</b></div><div class="stat"><span class="muted">Email verified</span><b id="verified">0</b></div><div class="stat"><span class="muted">Email pending</span><b id="pending">0</b></div><div class="stat"><span class="muted">Disabled accounts</span><b id="disabled">0</b></div></div>
 <div class="panel"><input id="search" placeholder="Search name, email, phone or User ID"><div class="tablewrap"><table><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>User ID</th><th>Email status</th><th>Account</th><th>Created</th><th>Last sign-in</th></tr></thead><tbody id="users"></tbody></table></div><div id="dataMsg" class="muted"></div></div></section></main>
 <script type="module">
-import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
-import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
-const app=initializeApp(__FIREBASE_CONFIG__),auth=getAuth(app),el=id=>document.getElementById(id);let allUsers=[];
-function msg(id,t,ok=false){el(id).textContent=t;el(id).className=ok?"status good":"status"}
+const el=id=>document.getElementById(id);
+function msg(id,t,ok=false){const n=el(id);if(n){n.textContent=t;n.className=ok?"status good":"status"}}
+let auth=null,allUsers=[];
+el("loginBtn").addEventListener("click",async()=>{
+  const email=el("email").value.trim(),password=el("password").value;
+  if(!email||!password){msg("loginMsg","Please enter admin email and password.");return}
+  msg("loginMsg","Connecting to Firebase...");
+  try{
+    const [{initializeApp},{getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut}] =
+      await Promise.all([
+        import("https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js"),
+        import("https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js")
+      ]);
+    if(!auth){
+      const app=initializeApp(__FIREBASE_CONFIG__);
+      auth=getAuth(app);
+      onAuthStateChanged(auth,async u=>{
+        if(u){
+          el("login").style.display="none";el("app").style.display="block";
+          el("adminEmail").textContent=u.email||"";await load();
+        }else{
+          el("login").style.display="block";el("app").style.display="none";
+        }
+      });
+      el("refresh").onclick=load;
+      el("logout").onclick=()=>signOut(auth);
+      el("search").oninput=render;
+    }
+    msg("loginMsg","Signing in...");
+    await signInWithEmailAndPassword(auth,email,password);
+    el("password").value="";
+  }catch(e){
+    const code=e&&e.code?e.code:"";
+    const messages={
+      "auth/invalid-credential":"Email or password is incorrect.",
+      "auth/wrong-password":"Wrong password.",
+      "auth/user-not-found":"Admin account not found in this Firebase project.",
+      "auth/invalid-email":"Please enter a valid email address.",
+      "auth/too-many-requests":"Too many attempts. Try again later.",
+      "auth/network-request-failed":"Network error. Check internet and reload the page.",
+      "auth/operation-not-allowed":"Email/password sign-in is disabled in Firebase Authentication."
+    };
+    msg("loginMsg",messages[code]||("Sign-in failed: "+(e.message||code||"Unknown error")));
+  }
+});
+async function load(){
+ if(!auth||!auth.currentUser)return;
+ msg("dataMsg","Loading users...");
+ try{
+  const token=await auth.currentUser.getIdToken(true);
+  const r=await fetch("/admin/api/users",{headers:{Authorization:"Bearer "+token}});
+  const d=await r.json();if(!r.ok)throw Error(d.detail||"Could not load users");
+  allUsers=d.users||[];
+  el("total").textContent=allUsers.length;
+  el("verified").textContent=allUsers.filter(x=>x.email_verified).length;
+  el("pending").textContent=allUsers.filter(x=>!x.email_verified).length;
+  el("disabled").textContent=allUsers.filter(x=>x.disabled).length;
+  render();msg("dataMsg","Loaded "+allUsers.length+" accounts.",true);
+ }catch(e){msg("dataMsg",e.message||"Could not load user accounts.")}
+}
 function safe(v){return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function dt(v){return v?new Date(v).toLocaleString():"—"}
-async function load(){if(!auth.currentUser)return;msg("dataMsg","Loading users...");
-try{const token=await auth.currentUser.getIdToken(true),r=await fetch("/admin/api/users",{headers:{Authorization:"Bearer "+token}}),d=await r.json();if(!r.ok)throw Error(d.detail||"Could not load users");
-allUsers=d.users||[];el("total").textContent=allUsers.length;el("verified").textContent=allUsers.filter(x=>x.email_verified).length;
-el("pending").textContent=allUsers.filter(x=>!x.email_verified).length;el("disabled").textContent=allUsers.filter(x=>x.disabled).length;render();msg("dataMsg","Loaded "+allUsers.length+" accounts.",true)
-}catch(e){msg("dataMsg",e.message)}}
-function render(){const q=el("search").value.trim().toLowerCase(),rows=allUsers.filter(u=>[u.display_name,u.email,u.phone_number,u.uid].some(v=>(v||"").toLowerCase().includes(q)));
-el("users").innerHTML=rows.map(u=>"<tr><td>"+safe(u.display_name||"—")+"</td><td>"+safe(u.email||"—")+"</td><td>"+safe(u.phone_number||"—")+"</td><td>"+safe(u.uid)+"</td><td>"+(u.email_verified?"Verified":"Pending")+"</td><td>"+(u.disabled?"Disabled":"Active")+"</td><td>"+safe(dt(u.created_at))+"</td><td>"+safe(dt(u.last_sign_in))+"</td></tr>").join("")}
-el("loginBtn").onclick=async()=>{msg("loginMsg","Signing in...");try{await signInWithEmailAndPassword(auth,el("email").value.trim(),el("password").value);el("password").value=""}catch(e){msg("loginMsg",e.message)}};
-el("refresh").onclick=load;el("logout").onclick=()=>signOut(auth);el("search").oninput=render;
-onAuthStateChanged(auth,async u=>{if(u){el("login").style.display="none";el("app").style.display="block";el("adminEmail").textContent=u.email||"";await load()}else{el("login").style.display="block";el("app").style.display="none"}});
+function render(){
+ const q=el("search").value.trim().toLowerCase();
+ const rows=allUsers.filter(u=>[u.display_name,u.email,u.phone_number,u.uid].some(v=>(v||"").toLowerCase().includes(q)));
+ el("users").innerHTML=rows.map(u=>"<tr><td>"+safe(u.display_name||"—")+"</td><td>"+safe(u.email||"—")+"</td><td>"+safe(u.phone_number||"—")+"</td><td>"+safe(u.uid)+"</td><td>"+(u.email_verified?"Verified":"Pending")+"</td><td>"+(u.disabled?"Disabled":"Active")+"</td><td>"+safe(dt(u.created_at))+"</td><td>"+safe(dt(u.last_sign_in))+"</td></tr>").join("");
+}
 </script></body></html>"""
     return HTMLResponse(html.replace("__FIREBASE_CONFIG__", config_json))
 
