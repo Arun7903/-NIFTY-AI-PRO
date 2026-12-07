@@ -29,11 +29,13 @@ jobs:
 
       - name: Create debug keystore for Firebase SHA-1
         run: |
-          mkdir -p "$HOME/.config/.android"
-          keytool -genkeypair -v -keystore "$HOME/.config/.android/debug.keystore" -storepass android -alias AndroidDebugKey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias AndroidDebugKey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
 
-      - name: Print Firebase SHA-1 fingerprint
-        run: gradle -p android/android :app:signingReport
+      - name: Print Firebase SHA fingerprints
+        run: |
+          gradle -p android/android :app:signingReport
+          keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias AndroidDebugKey | grep -E "SHA1:|SHA256:"
 
       - name: Build APK
         run: gradle -p android/android assembleDebug
