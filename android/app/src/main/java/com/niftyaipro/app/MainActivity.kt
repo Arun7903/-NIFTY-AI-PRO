@@ -324,6 +324,12 @@ private fun showDashboard() {
   
     heading("PAPER ANALYSIS SIGNAL")    
   
+    val signalGuidance = makeText(
+        "(Paper-analysis guideline: Review a CALL setup only when rule strength is above 60%. Not a live-trading recommendation.)",
+        11f, muted, true
+    )
+    addFullWidth(root, signalGuidance)
+  
     val signalCard = cardLayout()    
   
     signalStatus = makeText("● WAITING FOR DATA", 12f, yellow, true)    
