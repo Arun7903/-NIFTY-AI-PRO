@@ -186,6 +186,14 @@ def initialize_database():
                         updated_at TIMESTAMPTZ DEFAULT NOW()
                     )
                 """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS ai_user_profiles (
+                        uid VARCHAR(128) PRIMARY KEY,
+                        full_name VARCHAR(160) NOT NULL,
+                        phone_number VARCHAR(20) NOT NULL,
+                        updated_at TIMESTAMPTZ DEFAULT NOW()
+                    )
+                """)
         logger.info("Database initialized.")
     except Exception:
         logger.exception("Database initialization failed. API can still serve market data.")
@@ -1930,6 +1938,39 @@ function render(){
     return HTMLResponse(html.replace("__FIREBASE_CONFIG__", config_json))
 
 
+@app.post("/user/profile")
+def save_user_profile(payload: dict, authorization: Optional[str] = Header(default=None)):
+    from firebase_admin import auth
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Sign in required.")
+    _firebase_admin_app()
+    try:
+        decoded = auth.verify_id_token(authorization.split(" ", 1)[1].strip(), check_revoked=True)
+    except Exception:
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    uid = str(decoded.get("uid") or "").strip()
+    full_name = clean_text(payload.get("full_name", ""))[:160]
+    phone_number = clean_text(payload.get("phone_number", ""))
+    if len(full_name) < 2:
+        raise HTTPException(status_code=400, detail="Enter your full name.")
+    if not __import__("re").fullmatch(r"[6-9][0-9]{9}", phone_number):
+        raise HTTPException(status_code=400, detail="Enter a valid 10-digit Indian mobile number.")
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO ai_user_profiles (uid, full_name, phone_number, updated_at)
+                    VALUES (%s, %s, %s, NOW())
+                    ON CONFLICT (uid) DO UPDATE SET
+                        full_name=EXCLUDED.full_name,
+                        phone_number=EXCLUDED.phone_number,
+                        updated_at=NOW()
+                """, (uid, full_name, phone_number))
+        return {"status": "success", "message": "Profile saved."}
+    except Exception as error:
+        logger.exception("Could not save user profile.")
+        raise HTTPException(status_code=503, detail="Could not save profile details.")
+
 @app.get("/admin/api/users")
 def master_admin_users(authorization: Optional[str] = Header(default=None)):
     _require_master_admin(authorization)
@@ -1949,6 +1990,18 @@ def master_admin_users(authorization: Optional[str] = Header(default=None)):
                 if len(users) >= 1000: break
             if len(users) >= 1000 or not page.next_page_token: break
             page = auth.list_users(page_token=page.next_page_token)
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT uid, full_name, phone_number FROM ai_user_profiles")
+                    profiles = {row[0]: {"display_name": row[1], "phone_number": row[2]}
+                                for row in cur.fetchall()}
+            for item in users:
+                profile = profiles.get(item["uid"], {})
+                item["display_name"] = item.get("display_name") or profile.get("display_name")
+                item["phone_number"] = item.get("phone_number") or profile.get("phone_number")
+        except Exception:
+            logger.exception("Could not enrich admin users with saved profile details.")
         return {"status":"success","count":len(users),"users":users,"limit":1000,
                 "note":"Passwords, OTPs and authentication tokens are never displayed."}
     except HTTPException:
