@@ -1,0 +1,43 @@
+name: Build NIFTY AI PRO ADMIN APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'android/admin/**'
+      - 'android/settings.gradle.kts'
+      - '.github/workflows/admin.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-admin:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build Admin APK
+        run: gradle -p android :admin:assembleDebug
+      - name: Verify APK
+        run: |
+          APK="android/admin/build/outputs/apk/debug/admin-debug.apk"
+          test -s "$APK"
+          ls -lh "$APK"
+          sha256sum "$APK"
+          AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n1)
+          "$AAPT" dump badging "$APK" | head -n 5
+      - name: Upload Admin APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NIFTY-AI-PRO-ADMIN-APK
+          path: android/admin/build/outputs/apk/debug/admin-debug.apk
