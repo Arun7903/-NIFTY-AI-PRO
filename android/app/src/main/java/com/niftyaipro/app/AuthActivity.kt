@@ -13,6 +13,10 @@ import android.widget.*
 import android.text.method.PasswordTransformationMethod
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.UserProfileChangeRequest
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 class AuthActivity : Activity() {
     private val auth by lazy { FirebaseAuth.getInstance() }
@@ -23,6 +27,8 @@ class AuthActivity : Activity() {
     private val white = Color.WHITE
     private val muted = Color.rgb(155, 172, 198)
 
+    private lateinit var nameInput: EditText
+    private lateinit var phoneInput: EditText
     private lateinit var emailInput: EditText
     private lateinit var passwordInput: EditText
     private lateinit var confirmPasswordInput: EditText
@@ -155,6 +161,19 @@ class AuthActivity : Activity() {
         add(box, label("Sign in to access your market dashboard", 12f, muted))
         gap(box, 18)
 
+        if (isSignUp) {
+            add(box, label("FULL NAME", 12f, muted, true))
+            gap(box, 5)
+            nameInput = field("Enter your full name", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS)
+            add(box, nameInput, 54)
+            gap(box, 12)
+            add(box, label("MOBILE NUMBER", 12f, muted, true))
+            gap(box, 5)
+            phoneInput = field("Enter 10-digit mobile number", android.text.InputType.TYPE_CLASS_PHONE)
+            add(box, phoneInput, 54)
+            gap(box, 12)
+        }
+
         add(box, label("EMAIL ADDRESS", 12f, muted, true))
         gap(box, 5)
         emailInput = field("Enter your email", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
@@ -228,6 +247,18 @@ class AuthActivity : Activity() {
             showMessage("Password must be at least 6 characters.")
             return
         }
+        val fullName = if (isSignUp) nameInput.text.toString().trim() else ""
+        val phone = if (isSignUp) phoneInput.text.toString().trim() else ""
+        if (isSignUp && fullName.length < 2) {
+            showMessage("Please enter your full name.")
+            nameInput.requestFocus()
+            return
+        }
+        if (isSignUp && !phone.matches(Regex("^[6-9][0-9]{9}$"))) {
+            showMessage("Enter a valid 10-digit Indian mobile number.")
+            phoneInput.requestFocus()
+            return
+        }
         if (isSignUp && password != confirmPasswordInput.text.toString()) {
             showMessage("Password and confirm password do not match.")
             confirmPasswordInput.requestFocus()
@@ -249,16 +280,48 @@ class AuthActivity : Activity() {
                         render()
                         return@addOnCompleteListener
                     }
-                    user.sendEmailVerification().addOnCompleteListener(this) { mailResult ->
-                        auth.signOut()
-                        isSignUp = false
-                        render()
-                        if (mailResult.isSuccessful) {
-                            showMessage("Verification link sent to $email. Check Gmail Inbox and Spam/Promotions, open the email, tap Verify, then LOGIN.", true)
-                        } else {
-                            showMessage("Account created, but verification link was NOT sent. Error: " +
-                                (mailResult.exception?.localizedMessage ?: "Please LOGIN and retry verification."))
+                    val profile = UserProfileChangeRequest.Builder().setDisplayName(fullName).build()
+                    user.updateProfile(profile).addOnCompleteListener(this) { profileResult ->
+                        if (!profileResult.isSuccessful) {
+                            showMessage("Account created, but name could not be saved. Please contact support.")
+                            return@addOnCompleteListener
                         }
+                        Thread {
+                            var profileSaved = false
+                            try {
+                                val token = user.getIdToken(true).result?.token
+                                if (!token.isNullOrBlank()) {
+                                    val connection = URL("https://nifty-ai-pro-axk8.onrender.com/user/profile").openConnection() as HttpURLConnection
+                                    connection.requestMethod = "POST"
+                                    connection.connectTimeout = 15000
+                                    connection.readTimeout = 15000
+                                    connection.doOutput = true
+                                    connection.setRequestProperty("Content-Type", "application/json")
+                                    connection.setRequestProperty("Authorization", "Bearer $token")
+                                    val body = JSONObject().put("full_name", fullName).put("phone_number", phone)
+                                    connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                                    profileSaved = connection.responseCode in 200..299
+                                    connection.disconnect()
+                                }
+                            } catch (_: Exception) { }
+                            runOnUiThread {
+                                if (!profileSaved) {
+                                    showMessage("Account created, but profile details could not be saved. Please retry later.")
+                                    return@runOnUiThread
+                                }
+                                user.sendEmailVerification().addOnCompleteListener(this) { mailResult ->
+                                    auth.signOut()
+                                    isSignUp = false
+                                    render()
+                                    if (mailResult.isSuccessful) {
+                                        showMessage("Account created. Verification link sent to $email. Check Inbox and Spam.", true)
+                                    } else {
+                                        showMessage("Account created, but verification email failed: " +
+                                            (mailResult.exception?.localizedMessage ?: "Please retry verification."))
+                                    }
+                                }
+                            }
+                        }.start()
                     }
                 }
         } else {
