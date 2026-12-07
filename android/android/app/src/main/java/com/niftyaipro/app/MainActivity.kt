@@ -444,6 +444,14 @@ private fun showDashboard() {
   
     space(root, 8)    
   
+    val studentPageButton = actionButton("👤  STUDENT USER PAGE")
+    studentPageButton.setOnClickListener {
+        startActivity(android.content.Intent(this, StudentPageActivity::class.java))
+    }
+    addFullWidth(root, studentPageButton, 48)
+
+    space(root, 8)
+
     val settingsButton = actionButton("⚙  SETTINGS")    
     settingsButton.setOnClickListener { showSettings() }    
     addFullWidth(root, settingsButton, 48)    
