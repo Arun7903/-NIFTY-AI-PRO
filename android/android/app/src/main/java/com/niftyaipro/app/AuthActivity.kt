@@ -10,6 +10,7 @@ import android.content.res.ColorStateList
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import android.text.method.PasswordTransformationMethod
 import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
@@ -147,14 +148,18 @@ class AuthActivity : Activity() {
 
         add(box, label("PASSWORD", 12f, muted, true))
         gap(box, 5)
-        passwordInput = field("Enter password (minimum 6 characters)", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        passwordInput = field("Enter password (minimum 6 characters)", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+            transformationMethod = PasswordTransformationMethod.getInstance()
+        }
         add(box, passwordInput, 54)
 
         if (isSignUp) {
             gap(box, 12)
             add(box, label("CONFIRM PASSWORD", 12f, muted, true))
             gap(box, 5)
-            confirmPasswordInput = field("Re-enter your password", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
+            confirmPasswordInput = field("Re-enter your password", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
+                transformationMethod = PasswordTransformationMethod.getInstance()
+            }
             add(box, confirmPasswordInput, 54)
         }
         gap(box, 14)
@@ -243,10 +248,10 @@ class AuthActivity : Activity() {
                         isSignUp = false
                         render()
                         if (mailResult.isSuccessful) {
-                            showMessage("An email has been sent to $email. Please click the link in your email to verify your account, then LOGIN.", true)
+                            showMessage("Verification link sent to $email. Check Gmail Inbox and Spam/Promotions, open the email, tap Verify, then LOGIN.", true)
                         } else {
-                            showMessage("Account created, but verification email could not be sent: " +
-                                (mailResult.exception?.localizedMessage ?: "Please login to retry."))
+                            showMessage("Account created, but verification link was NOT sent. Error: " +
+                                (mailResult.exception?.localizedMessage ?: "Please LOGIN and retry verification."))
                         }
                     }
                 }
