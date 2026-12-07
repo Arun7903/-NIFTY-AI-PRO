@@ -36,24 +36,20 @@ jobs:
           keytool -list -v -keystore "$HOME/.android/debug.keystore" -storepass android -alias AndroidDebugKey | grep -E "SHA1:|SHA256:"
 
       - name: Build APK
-        run: gradle -p android assembleDebug
+        run: gradle -p android :app:assembleDebug
 
       - name: Diagnose APK
         shell: bash
         run: |
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
-
           test -f "$APK"
           echo "APK file:"
           ls -lh "$APK"
           sha256sum "$APK"
-
           AAPT=$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n1)
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n1)
-
           echo "PACKAGE AND SDK DETAILS:"
           "$AAPT" dump badging "$APK" | head -n 10
-
           echo "SIGNATURE VERIFICATION:"
           "$APKSIGNER" verify --verbose --print-certs "$APK"
 
