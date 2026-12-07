@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "NiftyAIPro"
-include(":app")
+include(":app", ":admin")
