@@ -1,0 +1,41 @@
+name: Create permanent Android signing key
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  create-key:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Generate permanent Android keystore
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p signing-output
+          STORE_PASS="$(openssl rand -hex 24)"
+          KEY_ALIAS="niftyaipro"
+          keytool -genkeypair -v \
+            -keystore signing-output/nifty-aipro-release.jks \
+            -storetype JKS \
+            -storepass "$STORE_PASS" \
+            -keypass "$STORE_PASS" \
+            -alias "$KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=NIFTY AI PRO, OU=Android, O=NIFTY AI PRO, L=India, ST=Bihar, C=IN"
+          echo "SIGNING_KEY_BASE64=$(base64 -w 0 signing-output/nifty-aipro-release.jks)" > signing-output/github-secrets.txt
+          echo "SIGNING_STORE_PASSWORD=$STORE_PASS" >> signing-output/github-secrets.txt
+          echo "SIGNING_KEY_ALIAS=$KEY_ALIAS" >> signing-output/github-secrets.txt
+          echo "SIGNING_KEY_PASSWORD=$STORE_PASS" >> signing-output/github-secrets.txt
+          echo "Keystore generated. Fingerprint:"
+          keytool -list -v -keystore signing-output/nifty-aipro-release.jks -storepass "$STORE_PASS" -alias "$KEY_ALIAS" | grep -E 'SHA256:|SHA1:'
+      - name: Upload private setup file
+        uses: actions/upload-artifact@v4
+        with:
+          name: nifty-aipro-signing-setup
+          path: signing-output/github-secrets.txt
+          retention-days: 1
+          if-no-files-found: error
