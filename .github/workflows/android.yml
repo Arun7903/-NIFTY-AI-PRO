@@ -3,6 +3,10 @@ name: Build NIFTY AI PRO APK
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'android/android/**'
+      - '.github/workflows/android.yml'
 
 jobs:
   build:
@@ -22,6 +26,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+
+      - name: Print Firebase SHA-1 fingerprint
+        run: gradle -p android/android :app:signingReport
 
       - name: Build APK
         run: gradle -p android/android assembleDebug
