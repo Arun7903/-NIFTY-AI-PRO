@@ -1793,3 +1793,115 @@ if __name__ == "__main__":
         import uvicorn
         uvicorn.run("main:app", host="0.0.0.0",
                     port=int(os.getenv("PORT", "8000")))
+
+
+# ---------------- MASTER ADMIN USER PANEL ----------------
+from fastapi.responses import HTMLResponse
+
+
+def _firebase_admin_app():
+    import firebase_admin
+    from firebase_admin import credentials
+    try:
+        return firebase_admin.get_app()
+    except ValueError:
+        raw = os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip()
+        if not raw:
+            raise HTTPException(status_code=503, detail="Firebase Admin is not configured in Render.")
+        try:
+            return firebase_admin.initialize_app(credentials.Certificate(json.loads(raw)))
+        except Exception:
+            logger.exception("Firebase Admin initialization failed.")
+            raise HTTPException(status_code=503, detail="Firebase Admin configuration is invalid.")
+
+
+def _require_master_admin(authorization: Optional[str]):
+    from firebase_admin import auth
+    expected_email = os.getenv("MASTER_ADMIN_EMAIL", "").strip().casefold()
+    if not expected_email:
+        raise HTTPException(status_code=503, detail="MASTER_ADMIN_EMAIL is not configured in Render.")
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Please sign in as Master Admin.")
+    _firebase_admin_app()
+    try:
+        decoded = auth.verify_id_token(authorization.split(" ", 1)[1].strip(), check_revoked=True)
+    except Exception:
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    if str(decoded.get("email") or "").casefold() != expected_email or decoded.get("email_verified") is not True:
+        raise HTTPException(status_code=403, detail="Master Admin access denied.")
+    return decoded
+
+
+@app.get("/admin", response_class=HTMLResponse)
+def master_admin_page():
+    config = {
+        "apiKey": os.getenv("FIREBASE_WEB_API_KEY", ""),
+        "authDomain": os.getenv("FIREBASE_AUTH_DOMAIN", ""),
+        "projectId": os.getenv("FIREBASE_PROJECT_ID", ""),
+        "appId": os.getenv("FIREBASE_APP_ID", "")
+    }
+    config_json = json.dumps(config).replace("</", "<\\/")
+    html = r"""
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NIFTY AI PRO Master Admin</title><style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;background:#08111f;color:#e8eef8;font:15px system-ui,Arial}
+main{max-width:1100px;margin:28px auto;padding:16px}.panel{background:#111e30;border:1px solid #263750;border-radius:16px;padding:18px;margin:14px 0}
+h1{font-size:24px;margin:0 0 6px}.muted{color:#9fb0c7}input,button{font:inherit;border-radius:9px;padding:12px;border:1px solid #344963}
+input{background:#091525;color:white;width:100%;margin:7px 0}button{background:#1677e8;color:white;border:0;font-weight:650;cursor:pointer;margin:6px 6px 6px 0}
+button.secondary{background:#263750}.row{display:flex;gap:10px;flex-wrap:wrap}.row>*{flex:1;min-width:180px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.stat{background:#0a1728;padding:14px;border-radius:12px}
+.stat b{font-size:23px;display:block}.tablewrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:750px}th,td{text-align:left;padding:11px;border-bottom:1px solid #293b52}th{color:#9fb0c7}
+#app{display:none}.status{margin:8px 0;color:#ffcf70}.good{color:#63d99a}
+</style></head><body><main><h1>NIFTY AI PRO — Master Admin</h1><div class="muted">Private user account dashboard</div>
+<section class="panel" id="login"><h3>Master Admin Login</h3><input id="email" type="email" placeholder="Admin email" autocomplete="username">
+<input id="password" type="password" placeholder="Password" autocomplete="current-password"><button id="loginBtn">Sign in</button><div id="loginMsg" class="status"></div></section>
+<section id="app"><div class="panel row"><div><b id="adminEmail"></b><div class="muted">Signed in as Master Admin</div></div><div style="text-align:right"><button class="secondary" id="refresh">Refresh users</button><button class="secondary" id="logout">Sign out</button></div></div>
+<div class="stats"><div class="stat"><span class="muted">Total users loaded</span><b id="total">0</b></div><div class="stat"><span class="muted">Email verified</span><b id="verified">0</b></div><div class="stat"><span class="muted">Email pending</span><b id="pending">0</b></div><div class="stat"><span class="muted">Disabled accounts</span><b id="disabled">0</b></div></div>
+<div class="panel"><input id="search" placeholder="Search name, email, phone or User ID"><div class="tablewrap"><table><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>User ID</th><th>Email status</th><th>Account</th><th>Created</th><th>Last sign-in</th></tr></thead><tbody id="users"></tbody></table></div><div id="dataMsg" class="muted"></div></div></section></main>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
+import {getAuth,signInWithEmailAndPassword,onAuthStateChanged,signOut} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
+const app=initializeApp(__FIREBASE_CONFIG__),auth=getAuth(app),el=id=>document.getElementById(id);let allUsers=[];
+function msg(id,t,ok=false){el(id).textContent=t;el(id).className=ok?"status good":"status"}
+function safe(v){return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function dt(v){return v?new Date(v).toLocaleString():"—"}
+async function load(){if(!auth.currentUser)return;msg("dataMsg","Loading users...");
+try{const token=await auth.currentUser.getIdToken(true),r=await fetch("/admin/api/users",{headers:{Authorization:"Bearer "+token}}),d=await r.json();if(!r.ok)throw Error(d.detail||"Could not load users");
+allUsers=d.users||[];el("total").textContent=allUsers.length;el("verified").textContent=allUsers.filter(x=>x.email_verified).length;
+el("pending").textContent=allUsers.filter(x=>!x.email_verified).length;el("disabled").textContent=allUsers.filter(x=>x.disabled).length;render();msg("dataMsg","Loaded "+allUsers.length+" accounts.",true)
+}catch(e){msg("dataMsg",e.message)}}
+function render(){const q=el("search").value.trim().toLowerCase(),rows=allUsers.filter(u=>[u.display_name,u.email,u.phone_number,u.uid].some(v=>(v||"").toLowerCase().includes(q)));
+el("users").innerHTML=rows.map(u=>"<tr><td>"+safe(u.display_name||"—")+"</td><td>"+safe(u.email||"—")+"</td><td>"+safe(u.phone_number||"—")+"</td><td>"+safe(u.uid)+"</td><td>"+(u.email_verified?"Verified":"Pending")+"</td><td>"+(u.disabled?"Disabled":"Active")+"</td><td>"+safe(dt(u.created_at))+"</td><td>"+safe(dt(u.last_sign_in))+"</td></tr>").join("")}
+el("loginBtn").onclick=async()=>{msg("loginMsg","Signing in...");try{await signInWithEmailAndPassword(auth,el("email").value.trim(),el("password").value);el("password").value=""}catch(e){msg("loginMsg",e.message)}};
+el("refresh").onclick=load;el("logout").onclick=()=>signOut(auth);el("search").oninput=render;
+onAuthStateChanged(auth,async u=>{if(u){el("login").style.display="none";el("app").style.display="block";el("adminEmail").textContent=u.email||"";await load()}else{el("login").style.display="block";el("app").style.display="none"}});
+</script></body></html>"""
+    return HTMLResponse(html.replace("__FIREBASE_CONFIG__", config_json))
+
+
+@app.get("/admin/api/users")
+def master_admin_users(authorization: Optional[str] = None):
+    _require_master_admin(authorization)
+    from firebase_admin import auth
+    try:
+        users = []
+        page = auth.list_users()
+        while page:
+            for user in page.users:
+                users.append({
+                    "uid": user.uid, "display_name": user.display_name,
+                    "email": user.email, "phone_number": user.phone_number,
+                    "email_verified": bool(user.email_verified), "disabled": bool(user.disabled),
+                    "created_at": user.user_metadata.creation_timestamp if user.user_metadata else None,
+                    "last_sign_in": user.user_metadata.last_sign_in_timestamp if user.user_metadata else None
+                })
+                if len(users) >= 1000: break
+            if len(users) >= 1000 or not page.next_page_token: break
+            page = auth.list_users(page_token=page.next_page_token)
+        return {"status":"success","count":len(users),"users":users,"limit":1000,
+                "note":"Passwords, OTPs and authentication tokens are never displayed."}
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Master Admin could not list Firebase users.")
+        raise HTTPException(status_code=503, detail="Could not retrieve Firebase user accounts.")
