@@ -3,3 +3,4 @@ uvicorn[standard]
 upstox-python-sdk
 psycopg[binary]
 cryptography>=44.0.0
+firebase-admin>=6.5.0
