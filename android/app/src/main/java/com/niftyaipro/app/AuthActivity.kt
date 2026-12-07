@@ -11,13 +11,8 @@ import android.view.Gravity
 import android.view.View
 import android.widget.*
 import android.text.method.PasswordTransformationMethod
-import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
-import com.google.firebase.auth.PhoneAuthCredential
-import com.google.firebase.auth.PhoneAuthOptions
-import com.google.firebase.auth.PhoneAuthProvider
-import java.util.concurrent.TimeUnit
 
 class AuthActivity : Activity() {
     private val auth by lazy { FirebaseAuth.getInstance() }
@@ -31,11 +26,8 @@ class AuthActivity : Activity() {
     private lateinit var emailInput: EditText
     private lateinit var passwordInput: EditText
     private lateinit var confirmPasswordInput: EditText
-    private lateinit var phoneInput: EditText
-    private lateinit var otpInput: EditText
     private lateinit var message: TextView
     private var isSignUp = false
-    private var verificationId: String? = null
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun panel(color: Int) = GradientDrawable().apply {
@@ -219,23 +211,10 @@ class AuthActivity : Activity() {
         }
 
         gap(content, 18)
-        add(content, label("OR CONTINUE WITH MOBILE OTP", 13f, green, true))
-        gap(content, 10)
-        phoneInput = field("+91 mobile number", android.text.InputType.TYPE_CLASS_PHONE)
-        add(content, phoneInput, 54)
-        gap(content, 10)
-        add(content, button("SEND OTP") { sendOtp() }, 50)
-        gap(content, 10)
-        otpInput = field("Enter 6-digit OTP", android.text.InputType.TYPE_CLASS_NUMBER)
-        add(content, otpInput, 54)
-        gap(content, 10)
-        add(content, button("VERIFY OTP & LOGIN") { verifyOtp() }, 50)
-        gap(content, 14)
-
         message = label("Your account is protected by Firebase Authentication.", 12f, muted)
         add(content, message)
         gap(content, 20)
-        add(content, label("Email verification uses a link sent to your inbox. Never share your OTP.", 11f, muted))
+        add(content, label("Email verification uses a link sent to your inbox.", 11f, muted))
     }
 
     private fun emailLogin() {
@@ -366,98 +345,4 @@ class AuthActivity : Activity() {
         }
     }
 
-    private fun normalizedPhone(): String? {
-        var number = phoneInput.text.toString().trim().replace(" ", "").replace("-", "")
-        if (number.length == 10 && number.all { it.isDigit() }) number = "+91$number"
-        else if (number.length == 12 && number.startsWith("91")) number = "+$number"
-        return if (number.startsWith("+") && number.length in 11..16) number else null
-    }
-
-    private fun sendOtp() {
-        val phone = normalizedPhone()
-        if (phone == null) {
-            showMessage("Enter a valid mobile number with country code, e.g. +91XXXXXXXXXX.")
-            return
-        }
-        showMessage("Sending OTP...")
-        try {
-            val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-                override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) signInWithPhoneCredential(credential)
-                    }
-                }
-                override fun onVerificationFailed(e: FirebaseException) {
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) {
-                            showMessage(e.localizedMessage ?: "Phone verification failed.")
-                        }
-                    }
-                }
-                override fun onCodeSent(id: String, token: PhoneAuthProvider.ForceResendingToken) {
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) {
-                            verificationId = id
-                            showMessage("OTP sent. Enter the 6-digit code.", true)
-                        }
-                    }
-                }
-                override fun onCodeAutoRetrievalTimeOut(id: String) {
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) {
-                            verificationId = id
-                            showMessage("Auto retrieval timed out. Enter the SMS OTP manually.")
-                        }
-                    }
-                }
-            }
-
-            val options = PhoneAuthOptions.newBuilder(auth)
-                .setPhoneNumber(phone)
-                .setTimeout(60L, TimeUnit.SECONDS)
-                .setActivity(this)
-                .setCallbacks(callbacks)
-                .build()
-            PhoneAuthProvider.verifyPhoneNumber(options)
-        } catch (e: Throwable) {
-            showMessage("OTP start error: " +
-                (e.localizedMessage ?: e.javaClass.simpleName))
-        }
-    }
-
-    private fun verifyOtp() {
-        val id = verificationId
-        val code = otpInput.text.toString().trim()
-        if (id.isNullOrBlank()) {
-            showMessage("First tap SEND OTP.")
-            return
-        }
-        if (code.length != 6 || !code.all { it.isDigit() }) {
-            showMessage("Enter the 6-digit OTP.")
-            return
-        }
-        try {
-            signInWithPhoneCredential(PhoneAuthProvider.getCredential(id, code))
-        } catch (e: Exception) {
-            showMessage(e.localizedMessage ?: "Invalid OTP. Please try again.")
-        }
-    }
-
-    private fun signInWithPhoneCredential(credential: PhoneAuthCredential) {
-        if (isFinishing || isDestroyed) return
-        showMessage("Verifying mobile number...")
-        try {
-            auth.signInWithCredential(credential).addOnCompleteListener(this) { result ->
-                if (isFinishing || isDestroyed) return@addOnCompleteListener
-                if (result.isSuccessful && auth.currentUser != null) {
-                    showMessage("Mobile number verified. Opening dashboard...", true)
-                    openDashboard()
-                } else {
-                    showMessage(result.exception?.localizedMessage ?: "OTP verification failed. Please try again.")
-                }
-            }
-        } catch (e: Exception) {
-            showMessage("Could not verify OTP: " + (e.localizedMessage ?: e.javaClass.simpleName))
-        }
-    }
 }
