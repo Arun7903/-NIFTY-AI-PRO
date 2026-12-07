@@ -265,7 +265,16 @@ class AuthActivity : Activity() {
             auth.signInWithEmailAndPassword(email, password)
                 .addOnCompleteListener(this) { result ->
                     if (!result.isSuccessful) {
-                        showMessage(result.exception?.localizedMessage ?: "Authentication failed.")
+                        val authException = result.exception as? com.google.firebase.auth.FirebaseAuthException
+                        val errorCode = authException?.errorCode
+                        val errorMessage = when (errorCode) {
+                            "ERROR_WRONG_PASSWORD", "ERROR_INVALID_CREDENTIAL" -> "Wrong password."
+                            "ERROR_USER_NOT_FOUND" -> "Account not found."
+                            "ERROR_INVALID_EMAIL" -> "Invalid email address."
+                            "ERROR_USER_DISABLED" -> "This account has been disabled."
+                            else -> result.exception?.localizedMessage ?: "Authentication failed."
+                        }
+                        showMessage(errorMessage)
                         return@addOnCompleteListener
                     }
                     val user = auth.currentUser
@@ -304,7 +313,16 @@ class AuthActivity : Activity() {
         showMessage("Checking account and sending verification link...")
         auth.signInWithEmailAndPassword(email, password).addOnCompleteListener(this) { login ->
             if (!login.isSuccessful) {
-                showMessage(login.exception?.localizedMessage ?: "Could not verify account details.")
+                val authException = login.exception as? com.google.firebase.auth.FirebaseAuthException
+                val errorCode = authException?.errorCode
+                val errorMessage = when (errorCode) {
+                    "ERROR_WRONG_PASSWORD", "ERROR_INVALID_CREDENTIAL" -> "Wrong password."
+                    "ERROR_USER_NOT_FOUND" -> "Account not found."
+                    "ERROR_INVALID_EMAIL" -> "Invalid email address."
+                    "ERROR_USER_DISABLED" -> "This account has been disabled."
+                    else -> login.exception?.localizedMessage ?: "Could not verify account details."
+                }
+                showMessage(errorMessage)
                 return@addOnCompleteListener
             }
             val user = auth.currentUser
