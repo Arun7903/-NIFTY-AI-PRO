@@ -20,12 +20,16 @@ import java.net.URL
 
 class AuthActivity : Activity() {
     private val auth by lazy { FirebaseAuth.getInstance() }
-    private val bg = Color.rgb(5, 43, 27)
-    private val card = Color.rgb(13, 66, 43)
-    private val blue = Color.rgb(45, 130, 255)
-    private val green = Color.rgb(35, 210, 135)
-    private val white = Color.WHITE
-    private val muted = Color.rgb(155, 172, 198)
+    // Premium midnight-navy and emerald palette
+    private val bg = Color.rgb(5, 17, 31)
+    private val card = Color.rgb(10, 38, 54)
+    private val fieldBg = Color.rgb(6, 27, 42)
+    private val blue = Color.rgb(40, 132, 255)
+    private val green = Color.rgb(39, 224, 164)
+    private val white = Color.rgb(245, 250, 255)
+    private val muted = Color.rgb(164, 188, 207)
+    private val border = Color.rgb(38, 170, 153)
+    private val gold = Color.rgb(255, 197, 92)
 
     private lateinit var nameInput: EditText
     private lateinit var phoneInput: EditText
@@ -36,9 +40,10 @@ class AuthActivity : Activity() {
     private var isSignUp = false
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private fun panel(color: Int) = GradientDrawable().apply {
+    private fun panel(color: Int, strokeColor: Int? = null, strokeWidth: Int = 1) = GradientDrawable().apply {
         setColor(color)
         cornerRadius = dp(16).toFloat()
+        if (strokeColor != null) setStroke(dp(strokeWidth), strokeColor)
     }
     private fun label(value: String, size: Float, color: Int = white, bold: Boolean = false) =
         TextView(this).apply {
@@ -56,8 +61,13 @@ class AuthActivity : Activity() {
             textSize = 15f
             this.inputType = inputType
             setSingleLine(true)
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            background = panel(card)
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            background = panel(fieldBg, border, 1)
+            minHeight = dp(54)
+            backgroundTintList = null
+            if (android.os.Build.VERSION.SDK_INT >= 21) {
+                elevation = dp(2).toFloat()
+            }
         }
     private fun button(text: String, action: () -> Unit) =
         TextView(this).apply {
@@ -66,7 +76,13 @@ class AuthActivity : Activity() {
             setTextColor(white)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            background = panel(blue)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.LEFT_RIGHT,
+                intArrayOf(Color.rgb(34, 112, 245), Color.rgb(22, 190, 168))
+            ).apply {
+                cornerRadius = dp(16).toFloat()
+                setStroke(dp(1), Color.rgb(93, 205, 255))
+            }
             foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(75, 255, 255, 255)), null, panel(Color.WHITE))
             isClickable = true
             isFocusable = true
@@ -147,40 +163,41 @@ class AuthActivity : Activity() {
 
         gap(content, 22)
         add(content, label("NIFTY AI PRO", 30f, green, true))
-        add(content, label("SECURE ACCOUNT ACCESS", 12f, muted, true))
+        add(content, label("SECURE ACCOUNT ACCESS  •  PREMIUM", 12f, gold, true))
         gap(content, 24)
 
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(20), dp(18), dp(20))
-            background = panel(card)
+            setPadding(dp(18), dp(22), dp(18), dp(22))
+            background = panel(card, Color.rgb(31, 104, 116), 1)
+            if (android.os.Build.VERSION.SDK_INT >= 21) elevation = dp(8).toFloat()
         }
         add(content, box)
         add(box, label(if (isSignUp) "CREATE YOUR ACCOUNT" else "WELCOME BACK", 21f, white, true))
         gap(box, 8)
-        add(box, label("Sign in to access your market dashboard", 12f, muted))
+        add(box, label(if (isSignUp) "Create a secure profile to continue" else "Sign in to access your market dashboard", 12f, muted))
         gap(box, 18)
 
         if (isSignUp) {
-            add(box, label("FULL NAME", 12f, muted, true))
+            add(box, label("FULL NAME", 12f, green, true))
             gap(box, 5)
             nameInput = field("Enter your full name", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS)
             add(box, nameInput, 54)
             gap(box, 12)
-            add(box, label("MOBILE NUMBER", 12f, muted, true))
+            add(box, label("MOBILE NUMBER", 12f, green, true))
             gap(box, 5)
             phoneInput = field("Enter 10-digit mobile number", android.text.InputType.TYPE_CLASS_PHONE)
             add(box, phoneInput, 54)
             gap(box, 12)
         }
 
-        add(box, label("EMAIL ADDRESS", 12f, muted, true))
+        add(box, label("EMAIL ADDRESS", 12f, green, true))
         gap(box, 5)
         emailInput = field("Enter your email", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
         add(box, emailInput, 54)
         gap(box, 12)
 
-        add(box, label("PASSWORD", 12f, muted, true))
+        add(box, label("PASSWORD", 12f, green, true))
         gap(box, 5)
         passwordInput = field("Enter password (minimum 6 characters)", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
             transformationMethod = PasswordTransformationMethod.getInstance()
@@ -189,7 +206,7 @@ class AuthActivity : Activity() {
 
         if (isSignUp) {
             gap(box, 12)
-            add(box, label("CONFIRM PASSWORD", 12f, muted, true))
+            add(box, label("CONFIRM PASSWORD", 12f, green, true))
             gap(box, 5)
             confirmPasswordInput = field("Re-enter your password", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
                 transformationMethod = PasswordTransformationMethod.getInstance()
