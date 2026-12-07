@@ -22,6 +22,6 @@
 
         </activity>
 
-    </application>
+            <activity android:name=".StudentPageActivity" android:exported="false" />\n    </application>
 
 </manifest>
