@@ -2009,3 +2009,30 @@ def master_admin_users(authorization: Optional[str] = Header(default=None)):
     except Exception:
         logger.exception("Master Admin could not list Firebase users.")
         raise HTTPException(status_code=503, detail="Could not retrieve Firebase user accounts.")
+
+@app.delete("/admin/api/users/{uid}")
+def master_admin_delete_user(uid: str, authorization: Optional[str] = Header(default=None)):
+    admin = _require_master_admin(authorization)
+    from firebase_admin import auth
+    target_uid = str(uid or "").strip()
+    if not target_uid or len(target_uid) > 128:
+        raise HTTPException(status_code=400, detail="Invalid user ID.")
+    if target_uid == str(admin.get("uid") or ""):
+        raise HTTPException(status_code=400, detail="Master Admin account cannot be deleted here.")
+    try:
+        auth.delete_user(target_uid)
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM ai_user_profiles WHERE uid = %s", (target_uid,))
+        except Exception:
+            logger.exception("Firebase user deleted but profile cleanup failed for uid %s.", target_uid)
+        return {"status": "success", "message": "User account deleted.", "uid": target_uid}
+    except auth.UserNotFoundError:
+        raise HTTPException(status_code=404, detail="User account not found.")
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Master Admin could not delete Firebase user %s.", target_uid)
+        raise HTTPException(status_code=503, detail="Could not delete user account. Please retry.")
+
