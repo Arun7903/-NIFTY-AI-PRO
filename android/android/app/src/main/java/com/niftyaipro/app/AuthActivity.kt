@@ -27,6 +27,7 @@ class AuthActivity : Activity() {
 
     private lateinit var emailInput: EditText
     private lateinit var passwordInput: EditText
+    private lateinit var confirmPasswordInput: EditText
     private lateinit var phoneInput: EditText
     private lateinit var otpInput: EditText
     private lateinit var message: TextView
@@ -80,8 +81,15 @@ class AuthActivity : Activity() {
         message.setTextColor(if (success) green else Color.rgb(255, 190, 65))
     }
     private fun openDashboard() {
-        startActivity(android.content.Intent(this, MainActivity::class.java))
-        finish()
+        try {
+            val intent = android.content.Intent(this, MainActivity::class.java)
+            intent.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            startActivity(intent)
+            finish()
+        } catch (e: Exception) {
+            showMessage("Login successful, but dashboard could not open: " +
+                (e.localizedMessage ?: e.javaClass.simpleName))
+        }
     }
 
     private fun isEmailPasswordAccount(user: FirebaseUser): Boolean =
@@ -136,6 +144,14 @@ class AuthActivity : Activity() {
         gap(box, 5)
         passwordInput = field("Enter password (minimum 6 characters)", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
         add(box, passwordInput, 54)
+
+        if (isSignUp) {
+            gap(box, 12)
+            add(box, label("CONFIRM PASSWORD", 12f, muted, true))
+            gap(box, 5)
+            confirmPasswordInput = field("Re-enter your password", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD)
+            add(box, confirmPasswordInput, 54)
+        }
         gap(box, 14)
 
         add(box, button(if (isSignUp) "CREATE ACCOUNT" else "LOGIN") {
@@ -196,6 +212,11 @@ class AuthActivity : Activity() {
             showMessage("Password must be at least 6 characters.")
             return
         }
+        if (isSignUp && password != confirmPasswordInput.text.toString()) {
+            showMessage("Password and confirm password do not match.")
+            confirmPasswordInput.requestFocus()
+            return
+        }
 
         if (isSignUp) {
             auth.createUserWithEmailAndPassword(email, password)
@@ -216,7 +237,7 @@ class AuthActivity : Activity() {
                         isSignUp = false
                         render()
                         if (mailResult.isSuccessful) {
-                            showMessage("Verification link sent to $email. Verify your email, then LOGIN.", true)
+                            showMessage("An email has been sent to $email. Please click the link in your email to verify your account, then LOGIN.", true)
                         } else {
                             showMessage("Account created, but verification email could not be sent: " +
                                 (mailResult.exception?.localizedMessage ?: "Please login to retry."))
@@ -244,7 +265,7 @@ class AuthActivity : Activity() {
                             pendingUser.sendEmailVerification().addOnCompleteListener(this) { mailResult ->
                                 auth.signOut()
                                 if (mailResult.isSuccessful) {
-                                    showMessage("Email is not verified. A new verification link was sent. Verify it, then LOGIN.")
+                                    showMessage("An email has been sent to $email. Please click the link in your email to verify your account, then LOGIN.")
                                 } else {
                                     showMessage("Email is not verified. Check your inbox or try again. " +
                                         (mailResult.exception?.localizedMessage ?: ""))
@@ -346,9 +367,20 @@ class AuthActivity : Activity() {
     }
 
     private fun signInWithPhoneCredential(credential: PhoneAuthCredential) {
-        auth.signInWithCredential(credential).addOnCompleteListener(this) { result ->
-            if (result.isSuccessful) openDashboard()
-            else showMessage(result.exception?.localizedMessage ?: "OTP verification failed.")
+        if (isFinishing || isDestroyed) return
+        showMessage("Verifying mobile number...")
+        try {
+            auth.signInWithCredential(credential).addOnCompleteListener(this) { result ->
+                if (isFinishing || isDestroyed) return@addOnCompleteListener
+                if (result.isSuccessful && auth.currentUser != null) {
+                    showMessage("Mobile number verified. Opening dashboard...", true)
+                    openDashboard()
+                } else {
+                    showMessage(result.exception?.localizedMessage ?: "OTP verification failed. Please try again.")
+                }
+            }
+        } catch (e: Exception) {
+            showMessage("Could not verify OTP: " + (e.localizedMessage ?: e.javaClass.simpleName))
         }
     }
 }
