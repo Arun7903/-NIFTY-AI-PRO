@@ -423,7 +423,6 @@ class AuthActivity : Activity() {
                 .setTimeout(60L, TimeUnit.SECONDS)
                 .setActivity(this)
                 .setCallbacks(callbacks)
-                .setForceRecaptchaFlow(true)
                 .build()
             PhoneAuthProvider.verifyPhoneNumber(options)
         } catch (e: Throwable) {
