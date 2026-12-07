@@ -14,7 +14,7 @@ from urllib.error import HTTPError, URLError
 from typing import List, Optional
 
 import psycopg
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Header
 from pydantic import BaseModel, Field
 
 # NIFTY AI PRO 10.0.0
@@ -1880,7 +1880,7 @@ onAuthStateChanged(auth,async u=>{if(u){el("login").style.display="none";el("app
 
 
 @app.get("/admin/api/users")
-def master_admin_users(authorization: Optional[str] = None):
+def master_admin_users(authorization: Optional[str] = Header(default=None)):
     _require_master_admin(authorization)
     from firebase_admin import auth
     try:
