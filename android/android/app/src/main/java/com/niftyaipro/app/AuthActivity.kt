@@ -5,6 +5,8 @@ import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -66,6 +68,9 @@ class AuthActivity : Activity() {
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
             background = panel(blue)
+            foreground = RippleDrawable(ColorStateList.valueOf(Color.argb(75, 255, 255, 255)), null, panel(Color.WHITE))
+            isClickable = true
+            isFocusable = true
             setPadding(dp(12), dp(14), dp(12), dp(14))
             setOnClickListener { action() }
         }
