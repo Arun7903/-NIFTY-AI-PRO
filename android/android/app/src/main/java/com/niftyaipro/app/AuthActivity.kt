@@ -75,6 +75,29 @@ class AuthActivity : Activity() {
             setPadding(dp(12), dp(14), dp(12), dp(14))
             setOnClickListener { action() }
         }
+    private fun addPasswordRow(parent: LinearLayout, edit: EditText) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        row.addView(edit, LinearLayout.LayoutParams(0, dp(54), 1f))
+        val eye = TextView(this).apply {
+            text = "👁"
+            textSize = 21f
+            gravity = Gravity.CENTER
+            setTextColor(white)
+            setPadding(dp(14), 0, dp(14), 0)
+            setOnClickListener {
+                val showing = edit.transformationMethod !is PasswordTransformationMethod
+                edit.transformationMethod = if (showing) PasswordTransformationMethod.getInstance() else null
+                edit.setSelection(edit.text.length)
+                text = if (showing) "👁" else "🙈"
+            }
+        }
+        row.addView(eye, LinearLayout.LayoutParams(dp(54), dp(54)))
+        parent.addView(row, LinearLayout.LayoutParams(-1, dp(54)))
+    }
+
     private fun gap(parent: LinearLayout, h: Int = 12) {
         parent.addView(View(this), LinearLayout.LayoutParams(1, dp(h)))
     }
@@ -151,7 +174,7 @@ class AuthActivity : Activity() {
         passwordInput = field("Enter password (minimum 6 characters)", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
             transformationMethod = PasswordTransformationMethod.getInstance()
         }
-        add(box, passwordInput, 54)
+        addPasswordRow(box, passwordInput)
 
         if (isSignUp) {
             gap(box, 12)
@@ -160,7 +183,7 @@ class AuthActivity : Activity() {
             confirmPasswordInput = field("Re-enter your password", android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD).apply {
                 transformationMethod = PasswordTransformationMethod.getInstance()
             }
-            add(box, confirmPasswordInput, 54)
+            addPasswordRow(box, confirmPasswordInput)
         }
         gap(box, 14)
 
@@ -190,6 +213,14 @@ class AuthActivity : Activity() {
             }
         }
         add(box, accountButton)
+        if (!isSignUp) {
+            gap(box, 4)
+            add(box, button("RESEND VERIFICATION LINK") { resendVerificationLink() }, 48)
+        }
+
+        gap(box, 8)
+        message = label("Verification and login messages will appear here.", 13f, muted)
+        add(box, message)
 
         gap(content, 18)
         add(content, label("OR CONTINUE WITH MOBILE OTP", 13f, green, true))
@@ -205,8 +236,6 @@ class AuthActivity : Activity() {
         add(content, button("VERIFY OTP & LOGIN") { verifyOtp() }, 50)
         gap(content, 14)
 
-        message = label("Your account is protected by Firebase Authentication.", 12f, muted)
-        add(content, message)
         gap(content, 20)
         add(content, label("Email verification uses a link sent to your inbox. Never share your OTP.", 11f, muted))
     }
@@ -247,6 +276,7 @@ class AuthActivity : Activity() {
                         auth.signOut()
                         isSignUp = false
                         render()
+                        emailInput.setText(email)
                         if (mailResult.isSuccessful) {
                             showMessage("Verification link sent to $email. Check Gmail Inbox and Spam/Promotions, open the email, tap Verify, then LOGIN.", true)
                         } else {
@@ -285,6 +315,45 @@ class AuthActivity : Activity() {
                         }
                     }
                 }
+        }
+    }
+
+    private fun resendVerificationLink() {
+        val email = emailInput.text.toString().trim()
+        val password = passwordInput.text.toString()
+        if (email.isBlank() || password.isBlank()) {
+            showMessage("Enter your registered email and password first.")
+            return
+        }
+        showMessage("Checking account and sending verification link...")
+        auth.signInWithEmailAndPassword(email, password).addOnCompleteListener(this) { login ->
+            if (!login.isSuccessful) {
+                showMessage(login.exception?.localizedMessage ?: "Could not verify account details.")
+                return@addOnCompleteListener
+            }
+            val user = auth.currentUser
+            if (user == null) {
+                auth.signOut()
+                showMessage("Account session unavailable. Please try again.")
+                return@addOnCompleteListener
+            }
+            user.reload().addOnCompleteListener(this) {
+                val refreshed = auth.currentUser ?: user
+                if (refreshed.isEmailVerified) {
+                    auth.signOut()
+                    showMessage("Email is already verified. You can LOGIN now.", true)
+                } else {
+                    refreshed.sendEmailVerification().addOnCompleteListener(this) { sent ->
+                        auth.signOut()
+                        if (sent.isSuccessful) {
+                            showMessage("Verification email requested for $email. Check Inbox, Spam and Promotions. If it does not arrive, check Firebase Authentication email template and authorized domain.", true)
+                        } else {
+                            showMessage("Firebase could not send verification email: " +
+                                (sent.exception?.localizedMessage ?: "Unknown error"))
+                        }
+                    }
+                }
+            }
         }
     }
 
