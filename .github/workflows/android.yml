@@ -18,6 +18,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Restore original launcher icon
+        run: |
+          mkdir -p android/app/src/main/res/mipmap-hdpi
+          cp android/android/app/src/main/res/nifty_ai_pro_launcher_icon_512.png android/app/src/main/res/mipmap-hdpi/ic_launcher.png
+          test -s android/app/src/main/res/mipmap-hdpi/ic_launcher.png
+
       - name: Set up Java
         uses: actions/setup-java@v5
         with:
