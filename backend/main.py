@@ -2420,6 +2420,56 @@ def master_admin_users(authorization: Optional[str] = Header(default=None)):
                 item["phone_number"] = item.get("phone_number") or profile.get("phone_number")
         except Exception:
             logger.exception("Could not enrich admin users with saved profile details.")
+        # Attach subscription and latest payment summary for the Master Admin view.
+        try:
+            with get_db_connection() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("""
+                        SELECT s.uid, s.trial_started_at, s.trial_ends_at,
+                               s.plan_code, s.paid_until, s.status,
+                               s.payment_reference,
+                               p.order_id, p.amount_paise, p.status,
+                               p.created_at, p.payment_id
+                        FROM ai_subscriptions s
+                        LEFT JOIN LATERAL (
+                            SELECT order_id, amount_paise, status, created_at, payment_id
+                            FROM ai_payment_orders
+                            WHERE uid = s.uid
+                            ORDER BY created_at DESC
+                            LIMIT 1
+                        ) p ON TRUE
+                    """)
+                    subscriptions = {}
+                    for row in cur.fetchall():
+                        subscriptions[row[0]] = {
+                            "trial_started_at": row[1].isoformat() if row[1] else None,
+                            "trial_ends_at": row[2].isoformat() if row[2] else None,
+                            "plan_code": row[3],
+                            "paid_until": row[4].isoformat() if row[4] else None,
+                            "subscription_status": row[5],
+                            "payment_reference": row[6],
+                            "latest_order_id": row[7],
+                            "latest_payment_amount_inr": (row[8] / 100) if row[8] is not None else None,
+                            "latest_payment_status": row[9],
+                            "latest_payment_submitted_at": row[10].isoformat() if row[10] else None,
+                            "latest_payment_utr": row[11]
+                        }
+            for item in users:
+                item.update(subscriptions.get(item["uid"], {
+                    "trial_started_at": None, "trial_ends_at": None,
+                    "plan_code": None, "paid_until": None,
+                    "subscription_status": "NOT_STARTED",
+                    "payment_reference": None, "latest_order_id": None,
+                    "latest_payment_amount_inr": None,
+                    "latest_payment_status": "NO_PAYMENT",
+                    "latest_payment_submitted_at": None,
+                    "latest_payment_utr": None
+                }))
+        except Exception:
+            logger.exception("Could not enrich admin users with subscription/payment details.")
+            for item in users:
+                item.setdefault("subscription_status", "DATA_UNAVAILABLE")
+                item.setdefault("latest_payment_status", "DATA_UNAVAILABLE")
         return {"status":"success","count":len(users),"users":users,"limit":1000,
                 "note":"Passwords, OTPs and authentication tokens are never displayed."}
     except HTTPException:
