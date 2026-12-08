@@ -286,7 +286,7 @@ def upstox_headers():
     return {
         "Accept": "application/json",
         "Authorization": "Bearer " + token,
-        "User-Agent": "NIFTY-AI-PRO/10.0.0 (market-data client)"
+        "User-Agent": "NIFTY-AI-PRO/10.1.0 (market-data client)"
     }
 
 
@@ -1175,9 +1175,9 @@ def write_timeframe_preference(request: TimeframePreferenceRequest):
 # ---------------- SUBSCRIPTIONS ----------------
 
 SUBSCRIPTION_PLANS = {
-    "MONTHLY": {"name": "Monthly", "duration_days": 30, "price_inr": 399},
-    "QUARTERLY": {"name": "Quarterly", "duration_days": 90, "price_inr": 999},
-    "YEARLY": {"name": "Yearly", "duration_days": 365, "price_inr": 3999},
+    "MONTHLY": {"name": "Monthly", "duration_months": 1, "price_inr": 399},
+    "QUARTERLY": {"name": "Quarterly", "duration_months": 3, "price_inr": 999},
+    "YEARLY": {"name": "Yearly", "duration_months": 12, "price_inr": 3999},
 }
 FREE_TRIAL_DAYS = 20
 
@@ -1264,7 +1264,7 @@ def subscription_status(authorization: Optional[str] = Header(default=None)):
 
 @app.get("/")
 def home():
-    return {"app": "NIFTY AI PRO", "version": "10.0.0",
+    return {"app": "NIFTY AI PRO", "version": "10.1.0",
             "status": "running", "mode": "PAPER_ANALYSIS_ONLY"}
 
 
