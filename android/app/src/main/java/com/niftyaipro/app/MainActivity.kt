@@ -117,13 +117,62 @@ override fun onCreate(savedInstanceState: Bundle?) {
         )    
     ) savedTimeframe else "5 MIN"    
   
-    showDashboard()    
-    checkBackend()    
-    fetchSectionLists()    
-    fetchAll()    
-    handler.postDelayed(autoRefresh, 30000L)    
+    checkSubscriptionGate()    
 }    
   
+private fun checkSubscriptionGate() {
+    currentScreen = "CHECKING_SUBSCRIPTION"
+    setContentView(makeText("Checking subscription access...", 17f, yellow, true).apply {
+        gravity = Gravity.CENTER
+        setBackgroundColor(bg)
+    })
+
+    thread {
+        var entitlement = "ERROR"
+        try {
+            val user = FirebaseAuth.getInstance().currentUser
+                ?: throw Exception("Please sign in again.")
+            val token = user.getIdToken(true).result?.token
+                ?: throw Exception("Could not verify your account.")
+            val connection = (URL("$baseUrl/subscription/status").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 20000
+                readTimeout = 25000
+                requestMethod = "GET"
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            try {
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                if (code !in 200..299) {
+                    val detail = JSONObject(body).optString("detail", "Subscription access unavailable.")
+                    throw Exception(detail)
+                }
+                entitlement = JSONObject(body).optString("entitlement", "UNKNOWN")
+            } finally {
+                connection.disconnect()
+            }
+        } catch (_: Exception) {
+            entitlement = "ERROR"
+        }
+
+        runOnUiThread {
+            if (isFinishing) return@runOnUiThread
+            if (entitlement == "TRIAL" || entitlement == "ACTIVE") {
+                currentScreen = "DASHBOARD"
+                showDashboard()
+                checkBackend()
+                fetchSectionLists()
+                fetchAll()
+                handler.removeCallbacks(autoRefresh)
+                handler.postDelayed(autoRefresh, 30000L)
+            } else {
+                showSubscriptionScreen()
+            }
+        }
+    }
+}
+
 override fun onDestroy() {    
     handler.removeCallbacks(autoRefresh)    
     super.onDestroy()    
@@ -509,8 +558,8 @@ private fun showSubscriptionScreen() {
     scroll.addView(root)
     setContentView(scroll)
 
-    val back = actionButton("← BACK TO DASHBOARD")
-    back.setOnClickListener { showDashboard() }
+    val back = actionButton("CHECK SUBSCRIPTION ACCESS")
+    back.setOnClickListener { checkSubscriptionGate() }
     addFullWidth(root, back, 46)
     space(root, 16)
 
@@ -1350,7 +1399,10 @@ private fun fetchJson(path: String): JSONObject {
         (URL("$baseUrl$path").openConnection() as HttpURLConnection).apply {    
             connectTimeout = 20000    
             readTimeout = 25000    
-            requestMethod = "GET"    
+            requestMethod = "GET"
+            val token = FirebaseAuth.getInstance().currentUser?.getIdToken(true)?.result?.token
+                ?: throw Exception("Please sign in again.")
+            setRequestProperty("Authorization", "Bearer $token")
         }    
   
     try {    
