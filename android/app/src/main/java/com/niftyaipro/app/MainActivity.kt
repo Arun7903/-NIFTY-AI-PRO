@@ -228,7 +228,13 @@ private fun showAccessOptions(entitlement: String) {
     addFullWidth(trialCard, makeText("Get full NIFTY AI PRO access for 20 days. One trial per verified account.", 12f, muted))
     space(trialCard, 12)
     val trialButton = actionButton("START 20 DAYS FREE TRIAL")
-    trialButton.setOnClickListener { startFreeTrial() }
+    if (entitlement == "EXPIRED") {
+        trialButton.text = "FREE TRIAL ALREADY USED"
+        trialButton.isEnabled = false
+        trialButton.alpha = 0.55f
+    } else {
+        trialButton.setOnClickListener { startFreeTrial() }
+    }
     addFullWidth(trialCard, trialButton, 50)
     addFullWidth(root, trialCard)
     space(root, 16)
