@@ -1226,8 +1226,13 @@ def subscription_plans():
         "plans": [
             {"code": code, **plan} for code, plan in SUBSCRIPTION_PLANS.items()
         ],
-        "payment_status": "NOT_CONFIGURED",
-        "note": "Paid access is enabled only after verified payment confirmation."
+        "payment_status": (
+            "CONFIGURED" if os.getenv("RAZORPAY_KEY_ID", "").strip()
+            and os.getenv("RAZORPAY_KEY_SECRET", "").strip()
+            else "NOT_CONFIGURED"
+        ),
+        "payment_provider": "RAZORPAY_UPI_INTENT",
+        "note": "UPI checkout is available after Razorpay API credentials are configured. Paid access requires server-side captured-payment verification."
     }
 
 
