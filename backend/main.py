@@ -1260,6 +1260,84 @@ def subscription_status(authorization: Optional[str] = Header(default=None)):
         raise HTTPException(status_code=503, detail="Subscription service unavailable.")
 
 
+# ---------------- SUBSCRIPTION ACCESS ENFORCEMENT ----------------
+
+SUBSCRIPTION_PROTECTED_PATHS = (
+    "/universe", "/signals", "/market-data/", "/candles/",
+    "/market-analysis/", "/equity/", "/commodity/",
+    "/signal-history", "/signal-accuracy", "/indicators"
+)
+
+
+def _requires_paid_entitlement(path: str) -> bool:
+    return any(
+        path == prefix or path.startswith(prefix)
+        for prefix in SUBSCRIPTION_PROTECTED_PATHS
+    )
+
+
+@app.middleware("http")
+async def enforce_subscription_entitlement(request, call_next):
+    """Require a verified account with an active trial or paid plan for market APIs."""
+    if not _requires_paid_entitlement(request.url.path):
+        return await call_next(request)
+
+    try:
+        uid = _verified_user(request.headers.get("authorization"))
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT trial_ends_at, paid_until, status
+                    FROM ai_subscriptions
+                    WHERE uid=%s
+                """, (uid,))
+                row = cur.fetchone()
+
+        if not row:
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": "Subscription has not been initialized. Open the app again.",
+                    "code": "SUBSCRIPTION_REQUIRED"
+                }
+            )
+
+        trial_ends_at, paid_until, stored_status = row
+        now = datetime.now(timezone.utc)
+        trial_active = (
+            stored_status == "TRIAL"
+            and trial_ends_at is not None
+            and trial_ends_at > now
+        )
+        paid_active = (
+            stored_status == "ACTIVE"
+            and paid_until is not None
+            and paid_until > now
+        )
+        if not (trial_active or paid_active):
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": "Your free trial or subscription has expired. Choose a plan to continue.",
+                    "code": "SUBSCRIPTION_EXPIRED",
+                    "entitlement": "EXPIRED"
+                }
+            )
+    except HTTPException as error:
+        return JSONResponse(
+            status_code=error.status_code,
+            content={"detail": error.detail}
+        )
+    except Exception:
+        logger.exception("Subscription entitlement check failed.")
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Subscription access could not be verified. Please retry."}
+        )
+
+    return await call_next(request)
+
+
 # ---------------- BASIC ENDPOINTS ----------------
 
 @app.get("/")
@@ -1908,7 +1986,7 @@ if __name__ == "__main__":
 
 
 # ---------------- MASTER ADMIN USER PANEL ----------------
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 
 def _firebase_admin_app():
@@ -2070,6 +2148,14 @@ def save_user_profile(payload: dict, authorization: Optional[str] = Header(defau
                         phone_number=EXCLUDED.phone_number,
                         updated_at=NOW()
                 """, (uid, full_name, phone_number))
+                # Start the one-time trial as part of first profile creation.
+                # ON CONFLICT prevents profile edits from resetting the trial.
+                cur.execute("""
+                    INSERT INTO ai_subscriptions
+                        (uid, trial_started_at, trial_ends_at, status, updated_at)
+                    VALUES (%s, NOW(), NOW() + (%s * INTERVAL '1 day'), 'TRIAL', NOW())
+                    ON CONFLICT (uid) DO NOTHING
+                """, (uid, FREE_TRIAL_DAYS))
         return {"status": "success", "message": "Profile saved."}
     except Exception as error:
         logger.exception("Could not save user profile.")
