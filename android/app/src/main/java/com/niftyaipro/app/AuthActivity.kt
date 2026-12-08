@@ -12,6 +12,7 @@ import android.view.View
 import android.widget.*
 import android.text.method.PasswordTransformationMethod
 import com.google.firebase.auth.FirebaseAuth
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.UserProfileChangeRequest
 import org.json.JSONObject
@@ -306,7 +307,7 @@ class AuthActivity : Activity() {
                         Thread {
                             var profileSaved = false
                             try {
-                                val token = user.getIdToken(true).result?.token
+                                val token = Tasks.await(user.getIdToken(true)).token
                                 if (!token.isNullOrBlank()) {
                                     val connection = URL("https://nifty-ai-pro-axk8.onrender.com/user/profile").openConnection() as HttpURLConnection
                                     connection.requestMethod = "POST"
