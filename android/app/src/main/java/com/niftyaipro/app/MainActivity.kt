@@ -23,7 +23,7 @@ import java.net.URL
 import java.util.Locale
 import kotlin.concurrent.thread
 
-class MainActivity : Activity {
+class MainActivity : Activity() {
 
 private var currentScreen = "DASHBOARD"    
 private var exitDialogOpen = false
