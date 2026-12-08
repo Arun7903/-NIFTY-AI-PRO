@@ -181,9 +181,10 @@ class AdminActivity : Activity() {
             "EMAIL STATUS" to 130,
             "ACCOUNT" to 110,
             "UID" to 230,
+            "DETAILS" to 110,
             "ACTION" to 110
         )
-        fun tableRow(values: List<String>, isHeader: Boolean, index: Int = 0, onDelete: (() -> Unit)? = null) {
+        fun tableRow(values: List<String>, isHeader: Boolean, index: Int = 0, onDelete: (() -> Unit)? = null, onDetails: (() -> Unit)? = null) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -196,6 +197,7 @@ class AdminActivity : Activity() {
                     setTextColor(if (isHeader) green else if (col == 3 && value == "VERIFIED") green else if (col == 4 && value == "ACTIVE") green else white)
                     if (isHeader) setTypeface(null, Typeface.BOLD)
                     if (!isHeader && col == values.lastIndex && onDelete != null) { setTextColor(Color.RED); setTypeface(null, Typeface.BOLD); isClickable = true; setOnClickListener { onDelete() } }
+                    if (!isHeader && col == values.lastIndex - 1 && onDetails != null) { setTextColor(blue); setTypeface(null, Typeface.BOLD); isClickable = true; setOnClickListener { onDetails() } }
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(dp(12), dp(14), dp(12), dp(14))
                     maxLines = 2
@@ -223,7 +225,9 @@ class AdminActivity : Activity() {
             val account = if (u.optBoolean("disabled")) "DISABLED" else "ACTIVE"
             val searchable = listOf(name, email, mobile, uid).joinToString(" ").lowercase()
             if (!searchable.contains(q)) continue
-            tableRow(listOf(name, email, mobile, verified, account, uid, "DELETE"), false, shown) { confirmDelete(uid, name, email) }
+            tableRow(listOf(name, email, mobile, verified, account, uid, "VIEW", "DELETE"), false, shown,
+                onDelete = { confirmDelete(uid, name, email) },
+                onDetails = { showUserDetails(u) })
             shown++
         }
         if (shown == 0) {
@@ -238,6 +242,36 @@ class AdminActivity : Activity() {
         }
         add(root, text("USER DIRECTORY  •  Swipe sideways to view all columns", 12f, muted, true))
         add(root, horizontal)
+    }
+
+    private fun showUserDetails(u: JSONObject) {
+        val details = listOf(
+            "Full name" to safe(u, "display_name"),
+            "Email" to safe(u, "email"),
+            "Mobile" to safe(u, "phone_number"),
+            "User ID" to safe(u, "uid"),
+            "Email verification" to if (u.optBoolean("email_verified")) "Verified" else "Pending",
+            "Account status" to if (u.optBoolean("disabled")) "Disabled" else "Active",
+            "Registered" to safe(u, "created_at"),
+            "Last sign-in" to safe(u, "last_sign_in"),
+            "Trial started" to safe(u, "trial_started_at"),
+            "Trial ends" to safe(u, "trial_ends_at"),
+            "Subscription status" to safe(u, "subscription_status"),
+            "Plan" to safe(u, "plan_code"),
+            "Paid until" to safe(u, "paid_until"),
+            "Payment reference" to safe(u, "payment_reference"),
+            "Latest payment status" to safe(u, "latest_payment_status"),
+            "Latest payment amount (INR)" to safe(u, "latest_payment_amount_inr"),
+            "Latest payment UTR" to safe(u, "latest_payment_utr"),
+            "Payment submitted" to safe(u, "latest_payment_submitted_at"),
+            "Latest order ID" to safe(u, "latest_order_id")
+        )
+        val message = details.joinToString("\\n") { "${it.first}: ${it.second}" }
+        AlertDialog.Builder(this)
+            .setTitle("USER DETAILS")
+            .setMessage(message)
+            .setPositiveButton("CLOSE", null)
+            .show()
     }
 
     private fun confirmDelete(uid: String, name: String, email: String) {
