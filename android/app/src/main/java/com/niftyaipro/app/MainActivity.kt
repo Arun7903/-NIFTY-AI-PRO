@@ -838,7 +838,7 @@ private fun loadSubscriptionStatus(statusText: TextView) {
         try {
             val user = FirebaseAuth.getInstance().currentUser
                 ?: throw Exception("Please sign in again.")
-            val token = user.getIdToken(true).result?.token
+            val token = Tasks.await(user.getIdToken(true)).token
                 ?: throw Exception("Could not verify your account.")
             val connection = (URL("$baseUrl/subscription/status").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 20000
