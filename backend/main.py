@@ -17,7 +17,7 @@ import psycopg
 from fastapi import FastAPI, HTTPException, Query, Header
 from pydantic import BaseModel, Field
 
-# NIFTY AI PRO 10.0.0
+# NIFTY AI PRO 10.1.0
 # Educational PAPER_ANALYSIS only. No order placement is implemented.
 
 logging.basicConfig(level=logging.INFO)
@@ -27,7 +27,7 @@ IST = ZoneInfo("Asia/Kolkata")
 app = FastAPI(
     title="NIFTY AI PRO",
     description="Index, equity and commodity market data with educational paper-analysis",
-    version="10.0.0"
+    version="10.1.0"
 )
 
 TIMEFRAMES = {"5 MIN": "5", "15 MIN": "15", "30 MIN": "30", "1 HOUR": "60"}
@@ -193,6 +193,22 @@ def initialize_database():
                         phone_number VARCHAR(20) NOT NULL,
                         updated_at TIMESTAMPTZ DEFAULT NOW()
                     )
+                """)
+                cur.execute("""
+                    CREATE TABLE IF NOT EXISTS ai_subscriptions (
+                        uid VARCHAR(128) PRIMARY KEY,
+                        trial_started_at TIMESTAMPTZ NOT NULL,
+                        trial_ends_at TIMESTAMPTZ NOT NULL,
+                        plan_code VARCHAR(20),
+                        paid_until TIMESTAMPTZ,
+                        status VARCHAR(20) NOT NULL DEFAULT 'TRIAL',
+                        payment_reference VARCHAR(160),
+                        updated_at TIMESTAMPTZ DEFAULT NOW()
+                    )
+                """)
+                cur.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_ai_subscriptions_status
+                    ON ai_subscriptions (status, trial_ends_at, paid_until)
                 """)
         logger.info("Database initialized.")
     except Exception:
@@ -1154,6 +1170,94 @@ def write_timeframe_preference(request: TimeframePreferenceRequest):
         "selected_timeframe": timeframe,
         "note": "Saved for this app installation."
     }
+
+
+# ---------------- SUBSCRIPTIONS ----------------
+
+SUBSCRIPTION_PLANS = {
+    "MONTHLY": {"name": "Monthly", "duration_days": 30, "price_inr": 399},
+    "QUARTERLY": {"name": "Quarterly", "duration_days": 90, "price_inr": 999},
+    "YEARLY": {"name": "Yearly", "duration_days": 365, "price_inr": 3999},
+}
+FREE_TRIAL_DAYS = 20
+
+
+def _verified_user(authorization: Optional[str]):
+    from firebase_admin import auth
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="Sign in required.")
+    _firebase_admin_app()
+    try:
+        decoded = auth.verify_id_token(
+            authorization.split(" ", 1)[1].strip(), check_revoked=True
+        )
+    except Exception:
+        raise HTTPException(status_code=401, detail="Session expired. Please sign in again.")
+    if decoded.get("email_verified") is not True:
+        raise HTTPException(status_code=403, detail="Please verify your email first.")
+    uid = str(decoded.get("uid") or "").strip()
+    if not uid:
+        raise HTTPException(status_code=401, detail="Invalid account.")
+    return uid
+
+
+@app.get("/subscription/plans")
+def subscription_plans():
+    return {
+        "status": "success",
+        "currency": "INR",
+        "free_trial_days": FREE_TRIAL_DAYS,
+        "plans": [
+            {"code": code, **plan} for code, plan in SUBSCRIPTION_PLANS.items()
+        ],
+        "payment_status": "NOT_CONFIGURED",
+        "note": "Paid access is enabled only after verified payment confirmation."
+    }
+
+
+@app.get("/subscription/status")
+def subscription_status(authorization: Optional[str] = Header(default=None)):
+    uid = _verified_user(authorization)
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO ai_subscriptions
+                        (uid, trial_started_at, trial_ends_at, status, updated_at)
+                    VALUES (%s, NOW(), NOW() + (%s * INTERVAL '1 day'), 'TRIAL', NOW())
+                    ON CONFLICT (uid) DO NOTHING
+                """, (uid, FREE_TRIAL_DAYS))
+                cur.execute("""
+                    SELECT trial_started_at, trial_ends_at, plan_code,
+                           paid_until, status
+                    FROM ai_subscriptions WHERE uid=%s
+                """, (uid,))
+                row = cur.fetchone()
+            conn.commit()
+        if not row:
+            raise HTTPException(status_code=503, detail="Subscription status unavailable.")
+        trial_started, trial_ends, plan_code, paid_until, stored_status = row
+        now = datetime.now(timezone.utc)
+        paid_active = bool(paid_until and paid_until > now and stored_status == "ACTIVE")
+        trial_active = bool(trial_ends and trial_ends > now and stored_status == "TRIAL")
+        status = "ACTIVE" if paid_active else ("TRIAL" if trial_active else "EXPIRED")
+        return {
+            "status": "success",
+            "entitlement": status,
+            "trial_started_at": trial_started.isoformat() if trial_started else None,
+            "trial_ends_at": trial_ends.isoformat() if trial_ends else None,
+            "plan_code": plan_code,
+            "paid_until": paid_until.isoformat() if paid_until else None,
+            "plans": [
+                {"code": code, **plan} for code, plan in SUBSCRIPTION_PLANS.items()
+            ],
+            "payment_activation": "PENDING_GATEWAY_VERIFICATION"
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Could not retrieve subscription status for uid %s.", uid)
+        raise HTTPException(status_code=503, detail="Subscription service unavailable.")
 
 
 # ---------------- BASIC ENDPOINTS ----------------
