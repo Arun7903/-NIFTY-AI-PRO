@@ -3,6 +3,8 @@
     <application
         android:allowBackup="false"
         android:label="NIFTY AI PRO ADMIN"
+        android:icon="@drawable/ic_admin_logo"
+        android:roundIcon="@drawable/ic_admin_logo"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:usesCleartextTraffic="false">
         <activity android:name=".AdminActivity" android:exported="true">
