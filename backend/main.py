@@ -1231,7 +1231,7 @@ def subscription_plans():
             and os.getenv("RAZORPAY_KEY_SECRET", "").strip()
             else "NOT_CONFIGURED"
         ),
-        "payment_provider": "RAZORPAY_UPI_INTENT",
+        "payment_provider": "DIRECT_UPI_MANUAL_REVIEW",
         "note": "UPI checkout is available after Razorpay API credentials are configured. Paid access requires server-side captured-payment verification."
     }
 
@@ -1284,7 +1284,7 @@ def _razorpay_request(path, method="GET", payload=None):
         raise HTTPException(status_code=502, detail="Could not connect to payment provider.")
 
 
-@app.post("/subscription/payment/order")
+@app.post("/subscription/legacy-payment/order")
 def create_subscription_payment_order(
     request: SubscriptionOrderRequest,
     authorization: Optional[str] = Header(default=None)
@@ -1334,7 +1334,7 @@ def create_subscription_payment_order(
     }
 
 
-@app.post("/subscription/payment/verify")
+@app.post("/subscription/legacy-payment/verify")
 def verify_subscription_payment(
     request: SubscriptionPaymentVerifyRequest,
     authorization: Optional[str] = Header(default=None)
@@ -1426,6 +1426,148 @@ def verify_subscription_payment(
         raise HTTPException(status_code=503, detail="Could not verify payment. Please contact support.")
 
 
+
+class ManualPaymentSubmitRequest(BaseModel):
+    order_id: str
+    utr: str = Field(min_length=8, max_length=40)
+
+
+def _manual_upi_id():
+    upi_id = clean_text(os.getenv("NIFTY_UPI_ID", ""))
+    if not upi_id or "@" not in upi_id:
+        raise HTTPException(status_code=503, detail="UPI payment is not configured yet.")
+    return upi_id
+
+
+@app.post("/subscription/payment/order")
+def create_manual_upi_order(request: SubscriptionOrderRequest, authorization: Optional[str] = Header(default=None)):
+    uid = _verified_user(authorization)
+    plan_code = clean_text(request.plan_code).upper()
+    plan = SUBSCRIPTION_PLANS.get(plan_code)
+    if not plan:
+        raise HTTPException(status_code=400, detail="Select a valid subscription plan.")
+    upi_id = _manual_upi_id()
+    import uuid
+    order_id = "NIFTY" + uuid.uuid4().hex[:20].upper()
+    amount_paise = int(plan["price_inr"]) * 100
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""INSERT INTO ai_payment_orders
+                    (order_id, uid, plan_code, amount_paise, status)
+                    VALUES (%s, %s, %s, %s, 'CREATED')""",
+                    (order_id, uid, plan_code, amount_paise))
+            conn.commit()
+    except Exception:
+        logger.exception("Could not create manual UPI order.")
+        raise HTTPException(status_code=503, detail="Could not create payment request.")
+    return {
+        "status": "success", "order_id": order_id, "amount": plan["price_inr"],
+        "amount_paise": amount_paise, "currency": "INR", "plan_code": plan_code,
+        "plan_name": plan["name"], "upi_id": upi_id,
+        "payee_name": os.getenv("NIFTY_UPI_PAYEE_NAME", "NIFTY AI PRO")
+    }
+
+
+@app.post("/subscription/payment/submit")
+def submit_manual_upi_utr(request: ManualPaymentSubmitRequest, authorization: Optional[str] = Header(default=None)):
+    uid = _verified_user(authorization)
+    order_id = clean_text(request.order_id).upper()
+    utr = clean_text(request.utr).upper().replace(" ", "")
+    if not utr.isalnum() or len(utr) < 8:
+        raise HTTPException(status_code=400, detail="Enter a valid UPI UTR / transaction reference.")
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT status FROM ai_payment_orders WHERE order_id=%s AND uid=%s FOR UPDATE", (order_id, uid))
+                row = cur.fetchone()
+                if not row:
+                    raise HTTPException(status_code=404, detail="Payment request not found.")
+                if row[0] != "CREATED":
+                    raise HTTPException(status_code=409, detail="This payment request was already submitted or processed.")
+                cur.execute("""UPDATE ai_payment_orders SET status='PENDING', payment_id=%s
+                    WHERE order_id=%s AND uid=%s AND status='CREATED'""", (utr, order_id, uid))
+            conn.commit()
+        return {"status": "success", "payment_status": "PENDING",
+                "message": "UTR submitted. Subscription activates only after admin verifies bank credit."}
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Manual UPI UTR submission failed.")
+        raise HTTPException(status_code=503, detail="Could not submit UTR. Please retry.")
+
+
+def _require_payment_admin(token: Optional[str]):
+    expected = os.getenv("PAYMENT_ADMIN_TOKEN", "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="PAYMENT_ADMIN_TOKEN is not configured.")
+    if not token or not __import__("hmac").compare_digest(token, expected):
+        raise HTTPException(status_code=401, detail="Payment admin authorization required.")
+
+
+@app.get("/admin/payments/pending")
+def list_pending_manual_payments(x_payment_admin_token: Optional[str] = Header(default=None)):
+    _require_payment_admin(x_payment_admin_token)
+    with get_db_connection() as conn:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT order_id, uid, plan_code, amount_paise, payment_id, created_at
+                FROM ai_payment_orders WHERE status='PENDING' ORDER BY created_at ASC""")
+            rows = cur.fetchall()
+    return {"status": "success", "payments": [
+        {"order_id": r[0], "uid": r[1], "plan_code": r[2],
+         "amount_inr": r[3] / 100, "utr": r[4],
+         "submitted_at": r[5].isoformat() if r[5] else None} for r in rows
+    ]}
+
+
+class ManualPaymentReviewRequest(BaseModel):
+    order_id: str
+    decision: str
+
+
+@app.post("/admin/payments/review")
+def review_manual_payment(request: ManualPaymentReviewRequest, x_payment_admin_token: Optional[str] = Header(default=None)):
+    _require_payment_admin(x_payment_admin_token)
+    order_id = clean_text(request.order_id).upper()
+    decision = clean_text(request.decision).upper()
+    if decision not in ("APPROVE", "REJECT"):
+        raise HTTPException(status_code=400, detail="Decision must be APPROVE or REJECT.")
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""SELECT uid, plan_code, payment_id, status
+                    FROM ai_payment_orders WHERE order_id=%s FOR UPDATE""", (order_id,))
+                row = cur.fetchone()
+                if not row:
+                    raise HTTPException(status_code=404, detail="Payment request not found.")
+                uid, plan_code, utr, current_status = row
+                if current_status != "PENDING":
+                    raise HTTPException(status_code=409, detail="Payment is not awaiting review.")
+                if decision == "REJECT":
+                    cur.execute("UPDATE ai_payment_orders SET status='REJECTED' WHERE order_id=%s", (order_id,))
+                    conn.commit()
+                    return {"status": "success", "payment_status": "REJECTED"}
+                months = int(SUBSCRIPTION_PLANS[plan_code]["duration_months"])
+                cur.execute("UPDATE ai_payment_orders SET status='PAID', paid_at=NOW() WHERE order_id=%s AND status='PENDING'", (order_id,))
+                if cur.rowcount != 1:
+                    raise HTTPException(status_code=409, detail="Payment review already completed.")
+                cur.execute("""UPDATE ai_subscriptions SET plan_code=%s,
+                    paid_until=(CASE WHEN status='ACTIVE' AND paid_until > NOW() THEN paid_until ELSE NOW() END)
+                    + (%s * INTERVAL '1 month'), status='ACTIVE', payment_reference=%s, updated_at=NOW()
+                    WHERE uid=%s RETURNING paid_until""", (plan_code, months, utr, uid))
+                activated = cur.fetchone()
+                if not activated:
+                    raise HTTPException(status_code=409, detail="User subscription is not initialized.")
+            conn.commit()
+        return {"status": "success", "payment_status": "PAID", "entitlement": "ACTIVE",
+                "plan_code": plan_code, "paid_until": activated[0].isoformat()}
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Manual UPI payment approval failed.")
+        raise HTTPException(status_code=503, detail="Could not approve payment.")
+
+
 @app.post("/subscription/trial/start")
 def start_free_trial(authorization: Optional[str] = Header(default=None)):
     uid = _verified_user(authorization)
@@ -1502,7 +1644,7 @@ def subscription_status(authorization: Optional[str] = Header(default=None)):
             "plans": [
                 {"code": code, **plan} for code, plan in SUBSCRIPTION_PLANS.items()
             ],
-            "payment_activation": "PENDING_GATEWAY_VERIFICATION"
+            "payment_activation": "PENDING_ADMIN_VERIFICATION"
         }
     except HTTPException:
         raise
