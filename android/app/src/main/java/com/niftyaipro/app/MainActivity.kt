@@ -16,8 +16,6 @@ import android.view.View
 import android.widget.*
 import com.google.firebase.auth.FirebaseAuth
 import com.google.android.gms.tasks.Tasks
-import com.razorpay.Checkout
-import com.razorpay.PaymentResultListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -25,12 +23,10 @@ import java.net.URL
 import java.util.Locale
 import kotlin.concurrent.thread
 
-class MainActivity : Activity(), PaymentResultListener {
+class MainActivity : Activity {
 
 private var currentScreen = "DASHBOARD"    
 private var exitDialogOpen = false
-private var currentPaymentOrderId: String? = null
-private var currentPaymentPlan: String? = null    
   
 private val baseUrl = "https://nifty-ai-pro-axk8.onrender.com"    
   
@@ -818,45 +814,6 @@ private fun startSubscriptionPayment(planCode: String) {
             }
         }
     }
-}
-
-override fun onPaymentSuccess(razorpayPaymentID: String?) {
-    val orderId = currentPaymentOrderId
-    if (orderId.isNullOrBlank() || razorpayPaymentID.isNullOrBlank()) {
-        Toast.makeText(this, "Payment reference missing. Please refresh subscription status.", Toast.LENGTH_LONG).show()
-        return
-    }
-    Toast.makeText(this, "Payment received. Verifying securely...", Toast.LENGTH_SHORT).show()
-    thread {
-        try {
-            postJson(
-                "/subscription/payment/verify",
-                JSONObject()
-                    .put("order_id", orderId)
-                    .put("payment_id", razorpayPaymentID)
-            )
-            currentPaymentOrderId = null
-            currentPaymentPlan = null
-            runOnUiThread {
-                Toast.makeText(this, "Payment verified! Subscription activated.", Toast.LENGTH_LONG).show()
-                checkSubscriptionGate()
-            }
-        } catch (e: Exception) {
-            runOnUiThread {
-                Toast.makeText(
-                    this,
-                    "Payment received but not yet confirmed. Do not pay again; refresh status or contact support. ${e.message}",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-    }
-}
-
-override fun onPaymentError(errorCode: Int, response: String?) {
-    currentPaymentOrderId = null
-    currentPaymentPlan = null
-    Toast.makeText(this, "Payment not completed. You can try again. ${response ?: ""}", Toast.LENGTH_LONG).show()
 }
 
 private fun postJson(path: String, payload: JSONObject): JSONObject {
