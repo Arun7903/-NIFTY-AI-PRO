@@ -1308,17 +1308,14 @@ def submit_manual_upi_utr(request: ManualPaymentSubmitRequest, authorization: Op
         raise HTTPException(status_code=503, detail="Could not submit UTR. Please retry.")
 
 
-def _require_payment_admin(token: Optional[str]):
-    expected = os.getenv("PAYMENT_ADMIN_TOKEN", "").strip()
-    if not expected:
-        raise HTTPException(status_code=503, detail="PAYMENT_ADMIN_TOKEN is not configured.")
-    if not token or not __import__("hmac").compare_digest(token, expected):
-        raise HTTPException(status_code=401, detail="Payment admin authorization required.")
+def _require_payment_admin(authorization: Optional[str]):
+    # Reuse the existing Firebase Master Admin identity; no separate shared token.
+    _require_master_admin(authorization)
 
 
 @app.get("/admin/payments/pending")
-def list_pending_manual_payments(x_payment_admin_token: Optional[str] = Header(default=None)):
-    _require_payment_admin(x_payment_admin_token)
+def list_pending_manual_payments(authorization: Optional[str] = Header(default=None)):
+    _require_payment_admin(authorization)
     with get_db_connection() as conn:
         with conn.cursor() as cur:
             cur.execute("""SELECT order_id, uid, plan_code, amount_paise, payment_id, created_at
@@ -1337,8 +1334,8 @@ class ManualPaymentReviewRequest(BaseModel):
 
 
 @app.post("/admin/payments/review")
-def review_manual_payment(request: ManualPaymentReviewRequest, x_payment_admin_token: Optional[str] = Header(default=None)):
-    _require_payment_admin(x_payment_admin_token)
+def review_manual_payment(request: ManualPaymentReviewRequest, authorization: Optional[str] = Header(default=None)):
+    _require_payment_admin(authorization)
     order_id = clean_text(request.order_id).upper()
     decision = clean_text(request.decision).upper()
     if decision not in ("APPROVE", "REJECT"):
