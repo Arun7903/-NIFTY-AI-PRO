@@ -697,7 +697,7 @@ private fun showSubscriptionScreen() {
         space(planCard, 4)
         addFullWidth(planCard, makeText(plan.third, 25f, white, true))
         addFullWidth(planCard, makeText(
-            "Pay securely using UPI apps installed on your phone.",
+            "Pay directly using any UPI app. Enter the UTR after payment; access activates after admin verification.",
             11f, muted
         ))
         val payButton = actionButton("PAY ${plan.third} • UPI")
@@ -718,7 +718,7 @@ private fun showSubscriptionScreen() {
     addFullWidth(root, refresh, 48)
     space(root, 12)
     addFullWidth(root, makeText(
-        "UPI checkout shows the supported UPI apps available on your phone. Paid access activates only after the server confirms the payment is captured.",
+        "Direct UPI payment: submit your UTR after paying. Admin verifies the bank credit before your subscription is activated.",
         11f, muted
     ))
 
@@ -726,44 +726,95 @@ private fun showSubscriptionScreen() {
 }
 
 private fun startSubscriptionPayment(planCode: String) {
-    Toast.makeText(this, "Preparing secure UPI payment...", Toast.LENGTH_SHORT).show()
+    Toast.makeText(this, "Creating UPI payment request...", Toast.LENGTH_SHORT).show()
     thread {
         try {
             val order = postJson(
                 "/subscription/payment/order",
                 JSONObject().put("plan_code", planCode)
             )
-            val keyId = order.getString("key_id")
             val orderId = order.getString("order_id")
+            val upiId = order.getString("upi_id")
+            val payee = order.optString("payee_name", "NIFTY AI PRO")
             val amount = order.getInt("amount")
-            currentPaymentOrderId = orderId
-            currentPaymentPlan = planCode
-
             runOnUiThread {
-                try {
-                    Checkout.preload(applicationContext)
-                    val checkout = Checkout()
-                    checkout.setKeyID(keyId)
-                    val options = JSONObject()
-                    options.put("name", "NIFTY AI PRO")
-                    options.put("description", order.optString("description", "NIFTY AI PRO subscription"))
-                    options.put("currency", "INR")
-                    options.put("amount", amount.toString())
-                    options.put("order_id", orderId)
-                    options.put("method", "upi")
-                    options.put("theme.color", "#2D82FF")
-                    val user = FirebaseAuth.getInstance().currentUser
-                    val prefill = JSONObject()
-                    user?.email?.let { prefill.put("email", it) }
-                    options.put("prefill", prefill)
-                    checkout.open(this, options)
-                } catch (e: Exception) {
-                    Toast.makeText(this, "Could not open UPI checkout: ${e.message}", Toast.LENGTH_LONG).show()
+                val panel = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(20), dp(8), dp(20), dp(8))
                 }
+                val info = makeText(
+                    "Amount: ₹$amount\nUPI ID: $upiId\nOrder: $orderId\n\n1. Open any UPI app and complete payment.\n2. Return here and enter the UTR / transaction ID.\n3. Admin will verify the bank credit before activating your plan.",
+                    13f, white
+                )
+                panel.addView(info)
+                val utrInput = EditText(this).apply {
+                    hint = "Enter 8-40 character UTR"
+                    setSingleLine(true)
+                    setTextColor(white)
+                    setHintTextColor(muted)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                }
+                val dialog = android.app.AlertDialog.Builder(this)
+                    .setTitle("Direct UPI Payment")
+                    .setView(panel)
+                    .setNegativeButton("CLOSE", null)
+                    .setNeutralButton("OPEN UPI APP", null)
+                    .setPositiveButton("SUBMIT UTR", null)
+                    .create()
+                panel.addView(utrInput, LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, dp(52)
+                ).apply { topMargin = dp(14) })
+                dialog.setOnShowListener {
+                    dialog.getButton(android.app.AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                        try {
+                            val uri = Uri.Builder().scheme("upi").authority("pay")
+                                .appendQueryParameter("pa", upiId)
+                                .appendQueryParameter("pn", payee)
+                                .appendQueryParameter("am", String.format(Locale.US, "%.2f", amount.toDouble()))
+                                .appendQueryParameter("cu", "INR")
+                                .appendQueryParameter("tn", "NIFTY AI PRO $planCode")
+                                .appendQueryParameter("tr", orderId)
+                                .build()
+                            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri)
+                            startActivity(android.content.Intent.createChooser(intent, "Pay with UPI"))
+                        } catch (e: Exception) {
+                            Toast.makeText(this, "No compatible UPI app found. Please check your UPI apps.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val utr = utrInput.text.toString().trim()
+                        if (utr.length < 8 || !utr.all { it.isLetterOrDigit() }) {
+                            utrInput.error = "Enter a valid UTR / transaction ID"
+                            return@setOnClickListener
+                        }
+                        thread {
+                            try {
+                                postJson(
+                                    "/subscription/payment/submit",
+                                    JSONObject().put("order_id", orderId).put("utr", utr)
+                                )
+                                runOnUiThread {
+                                    dialog.dismiss()
+                                    Toast.makeText(
+                                        this,
+                                        "UTR submitted. Subscription will activate after admin verifies payment.",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    showSubscriptionScreen()
+                                }
+                            } catch (e: Exception) {
+                                runOnUiThread {
+                                    Toast.makeText(this, e.message ?: "Could not submit UTR.", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }
+                }
+                dialog.show()
             }
         } catch (e: Exception) {
             runOnUiThread {
-                Toast.makeText(this, e.message ?: "Payment setup failed. Please try again.", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, e.message ?: "Could not create UPI payment request.", Toast.LENGTH_LONG).show()
             }
         }
     }
