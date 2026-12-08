@@ -254,6 +254,12 @@ private fun showDashboard() {
     val reportButton = actionButton("📊  SIGNAL REPORT")    
     reportButton.setOnClickListener { showSignalReport() }    
     addFullWidth(root, reportButton, 48)    
+
+    space(root, 8)
+
+    val subscriptionButton = actionButton("💳  SUBSCRIPTION PLANS")
+    subscriptionButton.setOnClickListener { showSubscriptionScreen() }
+    addFullWidth(root, subscriptionButton, 48)
   
     heading("MARKET CATEGORY")    
   
@@ -489,6 +495,122 @@ private fun showDashboard() {
     addFullWidth(root, settingsButton, 48)    
 }    
   
+
+ // SUBSCRIPTION SCREEN
+
+private fun showSubscriptionScreen() {
+    currentScreen = "SUBSCRIPTION"
+    val scroll = ScrollView(this)
+    root = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(16), dp(20), dp(16), dp(24))
+        setBackgroundColor(bg)
+    }
+    scroll.addView(root)
+    setContentView(scroll)
+
+    val back = actionButton("← BACK TO DASHBOARD")
+    back.setOnClickListener { showDashboard() }
+    addFullWidth(root, back, 46)
+    space(root, 16)
+
+    addFullWidth(root, makeText("SUBSCRIPTION PLANS", 25f, green, true))
+    addFullWidth(root, makeText("20-day free trial • Secure account-based access", 12f, muted))
+    space(root, 14)
+
+    val statusCard = cardLayout()
+    val statusText = makeText("Checking your trial status...", 15f, yellow, true)
+    addFullWidth(statusCard, statusText)
+    space(statusCard, 6)
+    addFullWidth(statusCard, makeText(
+        "Your trial starts when your account first checks subscription status. One trial per verified account.",
+        12f, muted
+    ))
+    addFullWidth(root, statusCard)
+    space(root, 16)
+
+    addFullWidth(root, makeText("AVAILABLE PLANS", 18f, white, true))
+    space(root, 8)
+
+    val plans = listOf(
+        Triple("MONTHLY", "MONTHLY • 30 DAYS", "₹399"),
+        Triple("QUARTERLY", "QUARTERLY • 90 DAYS", "₹999"),
+        Triple("YEARLY", "YEARLY • 365 DAYS", "₹3,999")
+    )
+    plans.forEach { plan ->
+        val planCard = cardLayout()
+        addFullWidth(planCard, makeText(plan.second, 13f, green, true))
+        space(planCard, 4)
+        addFullWidth(planCard, makeText(plan.third, 25f, white, true))
+        addFullWidth(planCard, makeText(
+            "Payment activation will be available after secure payment verification is configured.",
+            11f, muted
+        ))
+        addFullWidth(root, planCard)
+        space(root, 10)
+    }
+
+    val refresh = actionButton("REFRESH SUBSCRIPTION STATUS")
+    refresh.setOnClickListener {
+        statusText.text = "Refreshing status..."
+        statusText.setTextColor(yellow)
+        loadSubscriptionStatus(statusText)
+    }
+    addFullWidth(root, refresh, 48)
+    space(root, 12)
+    addFullWidth(root, makeText(
+        "No payment is collected on this screen. Paid access will only activate after verified payment confirmation.",
+        11f, muted
+    ))
+
+    loadSubscriptionStatus(statusText)
+}
+
+private fun loadSubscriptionStatus(statusText: TextView) {
+    thread {
+        var message = ""
+        var color = green
+        try {
+            val user = FirebaseAuth.getInstance().currentUser
+                ?: throw Exception("Please sign in again.")
+            val token = com.google.android.gms.tasks.Tasks.await(user.getIdToken(true)).token
+                ?: throw Exception("Could not verify your account.")
+            val connection = (URL("$baseUrl/subscription/status").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 20000
+                readTimeout = 25000
+                requestMethod = "GET"
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            try {
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                if (code !in 200..299) throw Exception("Subscription status unavailable (HTTP $code).")
+                val json = JSONObject(body)
+                val entitlement = json.optString("entitlement", "UNKNOWN")
+                message = when (entitlement) {
+                    "TRIAL" -> "● FREE TRIAL ACTIVE\nTrial valid until: " + json.optString("trial_ends_at")
+                    "ACTIVE" -> "● PREMIUM ACTIVE\nPlan: " + json.optString("plan_code", "PAID") +
+                        "\nValid until: " + json.optString("paid_until", "--")
+                    else -> "● FREE TRIAL EXPIRED\nChoose a plan when secure payment becomes available."
+                }
+                color = if (entitlement == "EXPIRED") yellow else green
+            } finally {
+                connection.disconnect()
+            }
+        } catch (e: Exception) {
+            message = "Could not load subscription status. " + (e.message ?: "Please try again.")
+            color = red
+        }
+        runOnUiThread {
+            if (currentScreen == "SUBSCRIPTION" && !isFinishing) {
+                statusText.text = message
+                statusText.setTextColor(color)
+            }
+        }
+    }
+}
+
 // SCREEN 1: SIGNAL CONTROL    
   
 private fun showSignalControl() {    
