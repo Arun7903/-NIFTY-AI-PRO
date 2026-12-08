@@ -1270,7 +1270,7 @@ def home():
 
 @app.get("/health")
 def health():
-    return {"status": "healthy", "version": "10.0.0",
+    return {"status": "healthy", "version": "10.1.0",
             "timestamp": datetime.now(timezone.utc).isoformat()}
 
 
@@ -1330,7 +1330,7 @@ def signals():
 @app.get("/market-data/{market}")
 def market_data(market: str):
     instrument = resolve_instrument(market)
-    return {"app": "NIFTY AI PRO", "version": "10.0.0",
+    return {"app": "NIFTY AI PRO", "version": "10.1.0",
             "status": "success", "data": quote_for_instrument(instrument)}
 
 
@@ -1340,7 +1340,7 @@ def market_candles(market: str, timeframe: str):
     tf = validate_timeframe(timeframe)
     candles = fetch_candles(instrument, tf)
     return {
-        "app": "NIFTY AI PRO", "version": "10.0.0",
+        "app": "NIFTY AI PRO", "version": "10.1.0",
         "status": "success", "market": instrument["name"],
         "symbol": instrument["symbol"], "timeframe": tf,
         "data_source": "UPSTOX_HISTORICAL_V3",
@@ -1377,7 +1377,7 @@ def _market_analysis_response(market, timeframe):
         logger.exception("Could not update signal outcomes.")
 
     return {
-        "app": "NIFTY AI PRO", "version": "10.0.0", "status": "success",
+        "app": "NIFTY AI PRO", "version": "10.1.0", "status": "success",
         "market": instrument["name"], "symbol": instrument["symbol"],
         "category": instrument.get("category"), "timeframe": timeframe,
         "mode": "PAPER_ANALYSIS", "data_source": "UPSTOX_HISTORICAL_V3",
@@ -1419,7 +1419,7 @@ def market_signal(market: str, timeframe: str):
         logger.exception("Could not update signal outcomes.")
 
     return {
-        "app": "NIFTY AI PRO", "version": "10.0.0",
+        "app": "NIFTY AI PRO", "version": "10.1.0",
         "status": "success" if len(candles) >= 200 else "waiting",
         "market": instrument["name"], "symbol": instrument["symbol"],
         "category": instrument.get("category"), "timeframe": tf,
