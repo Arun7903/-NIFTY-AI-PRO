@@ -15,6 +15,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.*
 import com.google.firebase.auth.FirebaseAuth
+import com.google.android.gms.tasks.Tasks
 import com.razorpay.Checkout
 import com.razorpay.PaymentResultListener
 import org.json.JSONArray
@@ -136,7 +137,7 @@ private fun checkSubscriptionGate() {
         try {
             val user = FirebaseAuth.getInstance().currentUser
                 ?: throw Exception("Please sign in again.")
-            val token = user.getIdToken(true).result?.token
+            val token = Tasks.await(user.getIdToken(true)).token
                 ?: throw Exception("Could not verify your account.")
             val connection = (URL("$baseUrl/subscription/status").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 20000
@@ -163,15 +164,109 @@ private fun checkSubscriptionGate() {
         runOnUiThread {
             if (isFinishing) return@runOnUiThread
             if (entitlement == "TRIAL" || entitlement == "ACTIVE") {
-                currentScreen = "DASHBOARD"
-                showDashboard()
-                checkBackend()
-                fetchSectionLists()
-                fetchAll()
-                handler.removeCallbacks(autoRefresh)
-                handler.postDelayed(autoRefresh, 30000L)
+                openEntitledDashboard()
+            } else if (entitlement == "NOT_STARTED" || entitlement == "EXPIRED") {
+                showAccessOptions(entitlement)
             } else {
-                showSubscriptionScreen()
+                showAccessOptions("ERROR")
+            }
+        }
+    }
+}
+
+private fun openEntitledDashboard() {
+    currentScreen = "DASHBOARD"
+    showDashboard()
+    checkBackend()
+    fetchSectionLists()
+    fetchAll()
+    handler.removeCallbacks(autoRefresh)
+    handler.postDelayed(autoRefresh, 30000L)
+}
+
+private fun showAccessOptions(entitlement: String) {
+    currentScreen = "ACCESS_OPTIONS"
+    val scroll = ScrollView(this)
+    root = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(20), dp(28), dp(20), dp(28))
+        setBackgroundColor(bg)
+    }
+    scroll.addView(root)
+    setContentView(scroll)
+
+    space(root, 18)
+    addFullWidth(root, makeText("NIFTY AI PRO", 29f, green, true))
+    addFullWidth(root, makeText("CHOOSE HOW YOU WANT TO ACCESS", 13f, muted, true))
+    space(root, 22)
+
+    if (entitlement == "ERROR") {
+        val errorCard = cardLayout()
+        addFullWidth(errorCard, makeText("Could not verify subscription access. Please check your internet and try again.", 14f, red, true))
+        addFullWidth(root, errorCard)
+        space(root, 14)
+        val retry = actionButton("RETRY")
+        retry.setOnClickListener { checkSubscriptionGate() }
+        addFullWidth(root, retry, 48)
+        return
+    }
+
+    if (entitlement == "EXPIRED") {
+        val expiredCard = cardLayout()
+        addFullWidth(expiredCard, makeText(
+            "You have no active subscription plan. To access NIFTY AI PRO, please subscribe.",
+            16f, red, true
+        ))
+        addFullWidth(root, expiredCard)
+        space(root, 18)
+    }
+
+    val trialCard = cardLayout()
+    addFullWidth(trialCard, makeText("OPTION 1", 12f, muted, true))
+    space(trialCard, 6)
+    addFullWidth(trialCard, makeText("20 DAYS FREE TRIAL", 20f, green, true))
+    addFullWidth(trialCard, makeText("Get full NIFTY AI PRO access for 20 days. One trial per verified account.", 12f, muted))
+    space(trialCard, 12)
+    val trialButton = actionButton("START 20 DAYS FREE TRIAL")
+    trialButton.setOnClickListener { startFreeTrial() }
+    addFullWidth(trialCard, trialButton, 50)
+    addFullWidth(root, trialCard)
+    space(root, 16)
+
+    val plansCard = cardLayout()
+    addFullWidth(plansCard, makeText("OPTION 2", 12f, muted, true))
+    space(plansCard, 6)
+    addFullWidth(plansCard, makeText("SUBSCRIPTION PLANS", 20f, white, true))
+    addFullWidth(plansCard, makeText("Monthly ₹399 • Quarterly ₹999 • Yearly ₹3,999", 12f, muted))
+    space(plansCard, 12)
+    val plansButton = actionButton("VIEW SUBSCRIPTION PLANS")
+    plansButton.setOnClickListener { showSubscriptionScreen() }
+    addFullWidth(plansCard, plansButton, 50)
+    addFullWidth(root, plansCard)
+
+    space(root, 20)
+    val logout = actionButton("LOG OUT")
+    logout.setOnClickListener {
+        FirebaseAuth.getInstance().signOut()
+        startActivity(android.content.Intent(this, AuthActivity::class.java))
+        finish()
+    }
+    addFullWidth(root, logout, 44)
+}
+
+private fun startFreeTrial() {
+    Toast.makeText(this, "Starting your 20-day free trial...", Toast.LENGTH_SHORT).show()
+    thread {
+        try {
+            postJson("/subscription/trial/start", JSONObject())
+            runOnUiThread {
+                Toast.makeText(this, "20-day free trial activated.", Toast.LENGTH_LONG).show()
+                openEntitledDashboard()
+            }
+        } catch (e: Exception) {
+            runOnUiThread {
+                Toast.makeText(this, e.message ?: "Could not start free trial.", Toast.LENGTH_LONG).show()
+                checkSubscriptionGate()
             }
         }
     }
@@ -562,7 +657,7 @@ private fun showSubscriptionScreen() {
     scroll.addView(root)
     setContentView(scroll)
 
-    val back = actionButton("CHECK SUBSCRIPTION ACCESS")
+    val back = actionButton("← BACK TO ACCESS OPTIONS")
     back.setOnClickListener { checkSubscriptionGate() }
     addFullWidth(root, back, 46)
     space(root, 16)
@@ -710,7 +805,7 @@ override fun onPaymentError(errorCode: Int, response: String?) {
 private fun postJson(path: String, payload: JSONObject): JSONObject {
     val user = FirebaseAuth.getInstance().currentUser
         ?: throw Exception("Please sign in again.")
-    val token = user.getIdToken(true).result?.token
+    val token = Tasks.await(user.getIdToken(true)).token
         ?: throw Exception("Could not verify your account.")
     val connection = (URL("$baseUrl$path").openConnection() as HttpURLConnection).apply {
         connectTimeout = 20000
