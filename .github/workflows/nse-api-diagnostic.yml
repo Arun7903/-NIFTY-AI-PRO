@@ -29,6 +29,21 @@ jobs:
         env:
           NSE_INDEX: ${{ inputs.index }}
         run: python tools/nse_diagnostic.py --index "$NSE_INDEX"
+      - name: Add diagnostic summary to run page
+        if: always()
+        run: |
+          if [ -f nse_summary.json ]; then
+            echo '### NSE diagnostic result' >> "$GITHUB_STEP_SUMMARY"
+            python - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+          import json
+          with open("nse_summary.json", encoding="utf-8") as f:
+              data = json.load(f)
+          for key in ("diagnostic_status", "index_requested", "homepage_http_status", "endpoint_http_status", "row_count", "error"):
+              print(f"- **{key}:** {data.get(key)}")
+          PY
+          else
+            echo 'Diagnostic summary file was not created.' >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Save diagnostic output
         if: always()
         uses: actions/upload-artifact@v4
