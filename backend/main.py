@@ -2248,7 +2248,8 @@ button.secondary{background:#263750}.row{display:flex;gap:10px;flex-wrap:wrap}.r
 <input id="password" type="password" placeholder="Password" autocomplete="current-password"><button id="loginBtn">Sign in</button><div id="loginMsg" class="status"></div></section>
 <section id="app"><div class="panel row"><div><b id="adminEmail"></b><div class="muted">Signed in as Master Admin</div></div><div style="text-align:right"><button class="secondary" id="refresh">Refresh users</button><button class="secondary" id="logout">Sign out</button></div></div>
 <div class="stats"><div class="stat"><span class="muted">Total users loaded</span><b id="total">0</b></div><div class="stat"><span class="muted">Email verified</span><b id="verified">0</b></div><div class="stat"><span class="muted">Email pending</span><b id="pending">0</b></div><div class="stat"><span class="muted">Disabled accounts</span><b id="disabled">0</b></div></div>
-<div class="panel"><input id="search" placeholder="Search name, email, phone or User ID"><div class="tablewrap"><table><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>User ID</th><th>Email status</th><th>Account</th><th>Created</th><th>Last sign-in</th></tr></thead><tbody id="users"></tbody></table></div><div id="dataMsg" class="muted"></div></div></section></main>
+<div class="panel"><input id="search" placeholder="Search name, email, phone or User ID"><div class="tablewrap"><table><thead><tr><th>Name</th><th>Email</th><th>Phone</th><th>User ID</th><th>Email status</th><th>Account</th><th>Created</th><th>Last sign-in</th></tr></thead><tbody id="users"></tbody></table></div><div id="dataMsg" class="muted"></div></div>
+<div class="panel"><h3>Manual UPI Payment Verification</h3><button class="secondary" id="refreshPayments">Refresh pending payments</button><div id="paymentMsg" class="status"></div><div class="tablewrap"><table><thead><tr><th>Order</th><th>User ID</th><th>Plan</th><th>Amount</th><th>UTR</th><th>Submitted</th><th>Action</th></tr></thead><tbody id="payments"></tbody></table></div><div class="muted">Approve only after matching the UTR and exact amount against the merchant bank statement.</div></div></section></main>
 <script type="module">
 const el=id=>document.getElementById(id);
 function msg(id,t,ok=false){const n=el(id);if(n){n.textContent=t;n.className=ok?"status good":"status"}}
@@ -2274,7 +2275,7 @@ el("loginBtn").addEventListener("click",async()=>{
           el("login").style.display="block";el("app").style.display="none";
         }
       });
-      el("refresh").onclick=load;
+      el("refresh").onclick=load;\n      el("refreshPayments").onclick=loadPayments;
       el("logout").onclick=()=>signOut(auth);
       el("search").oninput=render;
     }
@@ -2307,9 +2308,43 @@ async function load(){
   el("verified").textContent=allUsers.filter(x=>x.email_verified).length;
   el("pending").textContent=allUsers.filter(x=>!x.email_verified).length;
   el("disabled").textContent=allUsers.filter(x=>x.disabled).length;
-  render();msg("dataMsg","Loaded "+allUsers.length+" accounts.",true);
+  render();msg("dataMsg","Loaded "+allUsers.length+" accounts.",true);await loadPayments();
  }catch(e){msg("dataMsg",e.message||"Could not load user accounts.")}
 }
+
+ async function loadPayments(){
+  if(!auth||!auth.currentUser)return;
+  msg("paymentMsg","Loading pending payments...");
+  try{
+   const token=await auth.currentUser.getIdToken(true);
+   const response=await fetch("/admin/payments/pending",{headers:{Authorization:"Bearer "+token}});
+   const data=await response.json();if(!response.ok)throw Error(data.detail||"Could not load payments");
+   const body=el("payments");body.innerHTML="";
+   (data.payments||[]).forEach(p=>{
+    const tr=document.createElement("tr");
+    [p.order_id,p.uid,p.plan_code,"INR "+p.amount_inr,p.utr,dt(p.submitted_at)].forEach(value=>{
+     const td=document.createElement("td");td.textContent=String(value??"");tr.appendChild(td);
+    });
+    const action=document.createElement("td");
+    const approve=document.createElement("button");approve.textContent="Approve";approve.onclick=()=>reviewPayment(p.order_id,"APPROVE");
+    const reject=document.createElement("button");reject.textContent="Reject";reject.className="secondary";reject.onclick=()=>reviewPayment(p.order_id,"REJECT");
+    action.append(approve,reject);tr.appendChild(action);body.appendChild(tr);
+   });
+   if(!(data.payments||[]).length){const tr=document.createElement("tr");const td=document.createElement("td");td.colSpan=7;td.textContent="No pending payments.";tr.appendChild(td);body.appendChild(tr);}
+   msg("paymentMsg","Pending payments: "+(data.payments||[]).length,true);
+  }catch(error){msg("paymentMsg",error.message||"Could not load payments.");}
+ }
+ async function reviewPayment(orderId,decision){
+  const promptText=decision==="APPROVE"?"Confirm the UTR and exact amount are credited in the bank statement?":"Reject this payment submission?";
+  if(!confirm(promptText)||!auth||!auth.currentUser)return;
+  try{
+   const token=await auth.currentUser.getIdToken(true);
+   const response=await fetch("/admin/payments/review",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify({order_id:orderId,decision})});
+   const data=await response.json();if(!response.ok)throw Error(data.detail||"Review failed");
+   msg("paymentMsg",decision==="APPROVE"?"Payment approved; subscription activated.":"Payment rejected.",true);
+   await loadPayments();
+  }catch(error){msg("paymentMsg",error.message||"Could not review payment.");}
+ }
 function safe(v){return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function dt(v){return v?new Date(v).toLocaleString():"—"}
 function render(){
