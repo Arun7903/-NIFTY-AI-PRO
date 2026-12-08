@@ -15,6 +15,8 @@ import android.view.Gravity
 import android.view.View
 import android.widget.*
 import com.google.firebase.auth.FirebaseAuth
+import com.razorpay.Checkout
+import com.razorpay.PaymentResultListener
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -22,10 +24,12 @@ import java.net.URL
 import java.util.Locale
 import kotlin.concurrent.thread
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), PaymentResultListener {
 
 private var currentScreen = "DASHBOARD"    
-private var exitDialogOpen = false    
+private var exitDialogOpen = false
+private var currentPaymentOrderId: String? = null
+private var currentPaymentPlan: String? = null    
   
 private val baseUrl = "https://nifty-ai-pro-axk8.onrender.com"    
   
@@ -117,13 +121,62 @@ override fun onCreate(savedInstanceState: Bundle?) {
         )    
     ) savedTimeframe else "5 MIN"    
   
-    showDashboard()    
-    checkBackend()    
-    fetchSectionLists()    
-    fetchAll()    
-    handler.postDelayed(autoRefresh, 30000L)    
+    checkSubscriptionGate()    
 }    
   
+private fun checkSubscriptionGate() {
+    currentScreen = "CHECKING_SUBSCRIPTION"
+    setContentView(makeText("Checking subscription access...", 17f, yellow, true).apply {
+        gravity = Gravity.CENTER
+        setBackgroundColor(bg)
+    })
+
+    thread {
+        var entitlement = "ERROR"
+        try {
+            val user = FirebaseAuth.getInstance().currentUser
+                ?: throw Exception("Please sign in again.")
+            val token = user.getIdToken(true).result?.token
+                ?: throw Exception("Could not verify your account.")
+            val connection = (URL("$baseUrl/subscription/status").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 20000
+                readTimeout = 25000
+                requestMethod = "GET"
+                setRequestProperty("Authorization", "Bearer $token")
+            }
+            try {
+                val code = connection.responseCode
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                if (code !in 200..299) {
+                    val detail = JSONObject(body).optString("detail", "Subscription access unavailable.")
+                    throw Exception(detail)
+                }
+                entitlement = JSONObject(body).optString("entitlement", "UNKNOWN")
+            } finally {
+                connection.disconnect()
+            }
+        } catch (_: Exception) {
+            entitlement = "ERROR"
+        }
+
+        runOnUiThread {
+            if (isFinishing) return@runOnUiThread
+            if (entitlement == "TRIAL" || entitlement == "ACTIVE") {
+                currentScreen = "DASHBOARD"
+                showDashboard()
+                checkBackend()
+                fetchSectionLists()
+                fetchAll()
+                handler.removeCallbacks(autoRefresh)
+                handler.postDelayed(autoRefresh, 30000L)
+            } else {
+                showSubscriptionScreen()
+            }
+        }
+    }
+}
+
 override fun onDestroy() {    
     handler.removeCallbacks(autoRefresh)    
     super.onDestroy()    
@@ -509,8 +562,8 @@ private fun showSubscriptionScreen() {
     scroll.addView(root)
     setContentView(scroll)
 
-    val back = actionButton("← BACK TO DASHBOARD")
-    back.setOnClickListener { showDashboard() }
+    val back = actionButton("CHECK SUBSCRIPTION ACCESS")
+    back.setOnClickListener { checkSubscriptionGate() }
     addFullWidth(root, back, 46)
     space(root, 16)
 
@@ -543,9 +596,14 @@ private fun showSubscriptionScreen() {
         space(planCard, 4)
         addFullWidth(planCard, makeText(plan.third, 25f, white, true))
         addFullWidth(planCard, makeText(
-            "Payment activation will be available after secure payment verification is configured.",
+            "Pay securely using UPI apps installed on your phone.",
             11f, muted
         ))
+        val payButton = actionButton("PAY ${plan.third} • UPI")
+        payButton.setOnClickListener {
+            startSubscriptionPayment(plan.first)
+        }
+        addFullWidth(planCard, payButton, 46)
         addFullWidth(root, planCard)
         space(root, 10)
     }
@@ -559,11 +617,123 @@ private fun showSubscriptionScreen() {
     addFullWidth(root, refresh, 48)
     space(root, 12)
     addFullWidth(root, makeText(
-        "No payment is collected on this screen. Paid access will only activate after verified payment confirmation.",
+        "UPI checkout shows the supported UPI apps available on your phone. Paid access activates only after the server confirms the payment is captured.",
         11f, muted
     ))
 
     loadSubscriptionStatus(statusText)
+}
+
+private fun startSubscriptionPayment(planCode: String) {
+    Toast.makeText(this, "Preparing secure UPI payment...", Toast.LENGTH_SHORT).show()
+    thread {
+        try {
+            val order = postJson(
+                "/subscription/payment/order",
+                JSONObject().put("plan_code", planCode)
+            )
+            val keyId = order.getString("key_id")
+            val orderId = order.getString("order_id")
+            val amount = order.getInt("amount")
+            currentPaymentOrderId = orderId
+            currentPaymentPlan = planCode
+
+            runOnUiThread {
+                try {
+                    Checkout.preload(applicationContext)
+                    val checkout = Checkout()
+                    checkout.setKeyID(keyId)
+                    val options = JSONObject()
+                    options.put("name", "NIFTY AI PRO")
+                    options.put("description", order.optString("description", "NIFTY AI PRO subscription"))
+                    options.put("currency", "INR")
+                    options.put("amount", amount.toString())
+                    options.put("order_id", orderId)
+                    options.put("method", "upi")
+                    options.put("theme.color", "#2D82FF")
+                    val user = FirebaseAuth.getInstance().currentUser
+                    val prefill = JSONObject()
+                    user?.email?.let { prefill.put("email", it) }
+                    options.put("prefill", prefill)
+                    checkout.open(this, options)
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Could not open UPI checkout: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        } catch (e: Exception) {
+            runOnUiThread {
+                Toast.makeText(this, e.message ?: "Payment setup failed. Please try again.", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+}
+
+override fun onPaymentSuccess(razorpayPaymentID: String?) {
+    val orderId = currentPaymentOrderId
+    if (orderId.isNullOrBlank() || razorpayPaymentID.isNullOrBlank()) {
+        Toast.makeText(this, "Payment reference missing. Please refresh subscription status.", Toast.LENGTH_LONG).show()
+        return
+    }
+    Toast.makeText(this, "Payment received. Verifying securely...", Toast.LENGTH_SHORT).show()
+    thread {
+        try {
+            postJson(
+                "/subscription/payment/verify",
+                JSONObject()
+                    .put("order_id", orderId)
+                    .put("payment_id", razorpayPaymentID)
+            )
+            currentPaymentOrderId = null
+            currentPaymentPlan = null
+            runOnUiThread {
+                Toast.makeText(this, "Payment verified! Subscription activated.", Toast.LENGTH_LONG).show()
+                checkSubscriptionGate()
+            }
+        } catch (e: Exception) {
+            runOnUiThread {
+                Toast.makeText(
+                    this,
+                    "Payment received but not yet confirmed. Do not pay again; refresh status or contact support. ${e.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+}
+
+override fun onPaymentError(errorCode: Int, response: String?) {
+    currentPaymentOrderId = null
+    currentPaymentPlan = null
+    Toast.makeText(this, "Payment not completed. You can try again. ${response ?: ""}", Toast.LENGTH_LONG).show()
+}
+
+private fun postJson(path: String, payload: JSONObject): JSONObject {
+    val user = FirebaseAuth.getInstance().currentUser
+        ?: throw Exception("Please sign in again.")
+    val token = user.getIdToken(true).result?.token
+        ?: throw Exception("Could not verify your account.")
+    val connection = (URL("$baseUrl$path").openConnection() as HttpURLConnection).apply {
+        connectTimeout = 20000
+        readTimeout = 30000
+        requestMethod = "POST"
+        doOutput = true
+        setRequestProperty("Authorization", "Bearer $token")
+        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+    }
+    try {
+        connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+        val code = connection.responseCode
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val body = stream?.bufferedReader()?.use { it.readText() } ?: ""
+        if (code !in 200..299) {
+            val detail = try { JSONObject(body).optString("detail", "Payment request failed.") }
+                catch (_: Exception) { "Payment request failed (HTTP $code)." }
+            throw Exception(detail)
+        }
+        return JSONObject(body)
+    } finally {
+        connection.disconnect()
+    }
 }
 
 private fun loadSubscriptionStatus(statusText: TextView) {
@@ -1350,7 +1520,10 @@ private fun fetchJson(path: String): JSONObject {
         (URL("$baseUrl$path").openConnection() as HttpURLConnection).apply {    
             connectTimeout = 20000    
             readTimeout = 25000    
-            requestMethod = "GET"    
+            requestMethod = "GET"
+            val token = FirebaseAuth.getInstance().currentUser?.getIdToken(true)?.result?.token
+                ?: throw Exception("Please sign in again.")
+            setRequestProperty("Authorization", "Bearer $token")
         }    
   
     try {    

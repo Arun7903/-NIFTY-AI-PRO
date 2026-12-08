@@ -195,6 +195,22 @@ def initialize_database():
                     )
                 """)
                 cur.execute("""
+                    CREATE TABLE IF NOT EXISTS ai_payment_orders (
+                        order_id VARCHAR(80) PRIMARY KEY,
+                        uid VARCHAR(128) NOT NULL,
+                        plan_code VARCHAR(20) NOT NULL,
+                        amount_paise INTEGER NOT NULL,
+                        payment_id VARCHAR(80) UNIQUE,
+                        status VARCHAR(20) NOT NULL DEFAULT 'CREATED',
+                        created_at TIMESTAMPTZ DEFAULT NOW(),
+                        paid_at TIMESTAMPTZ
+                    )
+                """)
+                cur.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_ai_payment_orders_uid
+                    ON ai_payment_orders (uid, created_at DESC)
+                """)
+                cur.execute("""
                     CREATE TABLE IF NOT EXISTS ai_subscriptions (
                         uid VARCHAR(128) PRIMARY KEY,
                         trial_started_at TIMESTAMPTZ NOT NULL,
@@ -1210,9 +1226,204 @@ def subscription_plans():
         "plans": [
             {"code": code, **plan} for code, plan in SUBSCRIPTION_PLANS.items()
         ],
-        "payment_status": "NOT_CONFIGURED",
-        "note": "Paid access is enabled only after verified payment confirmation."
+        "payment_status": (
+            "CONFIGURED" if os.getenv("RAZORPAY_KEY_ID", "").strip()
+            and os.getenv("RAZORPAY_KEY_SECRET", "").strip()
+            else "NOT_CONFIGURED"
+        ),
+        "payment_provider": "RAZORPAY_UPI_INTENT",
+        "note": "UPI checkout is available after Razorpay API credentials are configured. Paid access requires server-side captured-payment verification."
     }
+
+
+class SubscriptionOrderRequest(BaseModel):
+    plan_code: str
+
+
+class SubscriptionPaymentVerifyRequest(BaseModel):
+    order_id: str
+    payment_id: str
+
+
+def _razorpay_credentials():
+    key_id = os.getenv("RAZORPAY_KEY_ID", "").strip()
+    key_secret = os.getenv("RAZORPAY_KEY_SECRET", "").strip()
+    if not key_id or not key_secret:
+        raise HTTPException(
+            status_code=503,
+            detail="UPI payment is not configured yet. Please try again later."
+        )
+    return key_id, key_secret
+
+
+def _razorpay_request(path, method="GET", payload=None):
+    key_id, key_secret = _razorpay_credentials()
+    raw = json.dumps(payload).encode("utf-8") if payload is not None else None
+    token = __import__("base64").b64encode(
+        f"{key_id}:{key_secret}".encode("utf-8")
+    ).decode("ascii")
+    request = Request(
+        "https://api.razorpay.com/v1" + path,
+        data=raw,
+        headers={
+            "Authorization": "Basic " + token,
+            "Content-Type": "application/json",
+            "Accept": "application/json"
+        },
+        method=method
+    )
+    try:
+        with urlopen(request, timeout=25) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except HTTPError as error:
+        detail = error.read().decode("utf-8", errors="replace")
+        logger.error("Razorpay API returned HTTP %s: %s", error.code, detail[:500])
+        raise HTTPException(status_code=502, detail="Payment provider could not process the request.")
+    except (URLError, TimeoutError, OSError, json.JSONDecodeError):
+        logger.exception("Razorpay API request failed.")
+        raise HTTPException(status_code=502, detail="Could not connect to payment provider.")
+
+
+@app.post("/subscription/payment/order")
+def create_subscription_payment_order(
+    request: SubscriptionOrderRequest,
+    authorization: Optional[str] = Header(default=None)
+):
+    uid = _verified_user(authorization)
+    plan_code = clean_text(request.plan_code).upper()
+    plan = SUBSCRIPTION_PLANS.get(plan_code)
+    if not plan:
+        raise HTTPException(status_code=400, detail="Select a valid subscription plan.")
+
+    amount_paise = int(plan["price_inr"]) * 100
+    import uuid
+    receipt = "nifty-" + uuid.uuid4().hex[:24]
+    order = _razorpay_request("/orders", "POST", {
+        "amount": amount_paise,
+        "currency": "INR",
+        "receipt": receipt,
+        "notes": {"uid": uid, "plan_code": plan_code, "product": "NIFTY AI PRO"}
+    })
+    order_id = str(order.get("id") or "")
+    if not order_id or order.get("amount") != amount_paise or order.get("currency") != "INR":
+        raise HTTPException(status_code=502, detail="Payment provider returned an invalid order.")
+
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    INSERT INTO ai_payment_orders
+                        (order_id, uid, plan_code, amount_paise, status)
+                    VALUES (%s, %s, %s, %s, 'CREATED')
+                """, (order_id, uid, plan_code, amount_paise))
+            conn.commit()
+    except Exception:
+        logger.exception("Could not save subscription payment order.")
+        raise HTTPException(status_code=503, detail="Could not save payment order. Please retry.")
+
+    key_id, _ = _razorpay_credentials()
+    return {
+        "status": "success",
+        "key_id": key_id,
+        "order_id": order_id,
+        "amount": amount_paise,
+        "currency": "INR",
+        "plan_code": plan_code,
+        "plan_name": plan["name"],
+        "description": "NIFTY AI PRO " + plan["name"] + " subscription"
+    }
+
+
+@app.post("/subscription/payment/verify")
+def verify_subscription_payment(
+    request: SubscriptionPaymentVerifyRequest,
+    authorization: Optional[str] = Header(default=None)
+):
+    uid = _verified_user(authorization)
+    order_id = clean_text(request.order_id)
+    payment_id = clean_text(request.payment_id)
+    if not order_id or not payment_id:
+        raise HTTPException(status_code=400, detail="Payment reference is incomplete.")
+
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT plan_code, amount_paise, status, payment_id
+                    FROM ai_payment_orders
+                    WHERE order_id=%s AND uid=%s
+                    FOR UPDATE
+                """, (order_id, uid))
+                order_row = cur.fetchone()
+                if not order_row:
+                    raise HTTPException(status_code=404, detail="Payment order not found.")
+                plan_code, expected_amount, local_status, saved_payment_id = order_row
+                if local_status == "PAID" and saved_payment_id == payment_id:
+                    cur.execute("""
+                        SELECT paid_until FROM ai_subscriptions WHERE uid=%s
+                    """, (uid,))
+                    paid = cur.fetchone()
+                    return {
+                        "status": "success", "entitlement": "ACTIVE",
+                        "paid_until": paid[0].isoformat() if paid and paid[0] else None,
+                        "plan_code": plan_code
+                    }
+
+        payment = _razorpay_request("/payments/" + quote(payment_id, safe=""))
+        if (
+            payment.get("id") != payment_id
+            or payment.get("order_id") != order_id
+            or payment.get("amount") != expected_amount
+            or payment.get("currency") != "INR"
+            or payment.get("status") != "captured"
+        ):
+            raise HTTPException(
+                status_code=402,
+                detail="Payment is not captured yet. Subscription has not been activated."
+            )
+
+        months = int(SUBSCRIPTION_PLANS[plan_code]["duration_months"])
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    UPDATE ai_payment_orders
+                    SET status='PAID', payment_id=%s, paid_at=NOW()
+                    WHERE order_id=%s AND uid=%s AND status='CREATED'
+                """, (payment_id, order_id, uid))
+                if cur.rowcount != 1:
+                    cur.execute("""
+                        SELECT status, payment_id FROM ai_payment_orders
+                        WHERE order_id=%s AND uid=%s
+                    """, (order_id, uid))
+                    existing = cur.fetchone()
+                    if not existing or existing[0] != "PAID" or existing[1] != payment_id:
+                        raise HTTPException(status_code=409, detail="Payment order has already been processed.")
+                cur.execute("""
+                    UPDATE ai_subscriptions
+                    SET plan_code=%s,
+                        paid_until=(CASE
+                            WHEN status='ACTIVE' AND paid_until > NOW() THEN paid_until
+                            ELSE NOW()
+                        END) + (%s * INTERVAL '1 month'),
+                        status='ACTIVE',
+                        payment_reference=%s,
+                        updated_at=NOW()
+                    WHERE uid=%s
+                    RETURNING paid_until
+                """, (plan_code, months, payment_id, uid))
+                activated = cur.fetchone()
+            conn.commit()
+        if not activated:
+            raise HTTPException(status_code=503, detail="Could not activate subscription.")
+        return {
+            "status": "success", "entitlement": "ACTIVE",
+            "plan_code": plan_code, "paid_until": activated[0].isoformat()
+        }
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Subscription payment verification failed.")
+        raise HTTPException(status_code=503, detail="Could not verify payment. Please contact support.")
 
 
 @app.get("/subscription/status")
@@ -1258,6 +1469,84 @@ def subscription_status(authorization: Optional[str] = Header(default=None)):
     except Exception:
         logger.exception("Could not retrieve subscription status for uid %s.", uid)
         raise HTTPException(status_code=503, detail="Subscription service unavailable.")
+
+
+# ---------------- SUBSCRIPTION ACCESS ENFORCEMENT ----------------
+
+SUBSCRIPTION_PROTECTED_PATHS = (
+    "/universe", "/signals", "/market-data/", "/candles/",
+    "/market-analysis/", "/equity/", "/commodity/",
+    "/signal-history", "/signal-accuracy", "/indicators"
+)
+
+
+def _requires_paid_entitlement(path: str) -> bool:
+    return any(
+        path == prefix or path.startswith(prefix)
+        for prefix in SUBSCRIPTION_PROTECTED_PATHS
+    )
+
+
+@app.middleware("http")
+async def enforce_subscription_entitlement(request, call_next):
+    """Require a verified account with an active trial or paid plan for market APIs."""
+    if not _requires_paid_entitlement(request.url.path):
+        return await call_next(request)
+
+    try:
+        uid = _verified_user(request.headers.get("authorization"))
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
+                    SELECT trial_ends_at, paid_until, status
+                    FROM ai_subscriptions
+                    WHERE uid=%s
+                """, (uid,))
+                row = cur.fetchone()
+
+        if not row:
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": "Subscription has not been initialized. Open the app again.",
+                    "code": "SUBSCRIPTION_REQUIRED"
+                }
+            )
+
+        trial_ends_at, paid_until, stored_status = row
+        now = datetime.now(timezone.utc)
+        trial_active = (
+            stored_status == "TRIAL"
+            and trial_ends_at is not None
+            and trial_ends_at > now
+        )
+        paid_active = (
+            stored_status == "ACTIVE"
+            and paid_until is not None
+            and paid_until > now
+        )
+        if not (trial_active or paid_active):
+            return JSONResponse(
+                status_code=403,
+                content={
+                    "detail": "Your free trial or subscription has expired. Choose a plan to continue.",
+                    "code": "SUBSCRIPTION_EXPIRED",
+                    "entitlement": "EXPIRED"
+                }
+            )
+    except HTTPException as error:
+        return JSONResponse(
+            status_code=error.status_code,
+            content={"detail": error.detail}
+        )
+    except Exception:
+        logger.exception("Subscription entitlement check failed.")
+        return JSONResponse(
+            status_code=503,
+            content={"detail": "Subscription access could not be verified. Please retry."}
+        )
+
+    return await call_next(request)
 
 
 # ---------------- BASIC ENDPOINTS ----------------
@@ -1908,7 +2197,7 @@ if __name__ == "__main__":
 
 
 # ---------------- MASTER ADMIN USER PANEL ----------------
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 
 
 def _firebase_admin_app():
@@ -2070,6 +2359,14 @@ def save_user_profile(payload: dict, authorization: Optional[str] = Header(defau
                         phone_number=EXCLUDED.phone_number,
                         updated_at=NOW()
                 """, (uid, full_name, phone_number))
+                # Start the one-time trial as part of first profile creation.
+                # ON CONFLICT prevents profile edits from resetting the trial.
+                cur.execute("""
+                    INSERT INTO ai_subscriptions
+                        (uid, trial_started_at, trial_ends_at, status, updated_at)
+                    VALUES (%s, NOW(), NOW() + (%s * INTERVAL '1 day'), 'TRIAL', NOW())
+                    ON CONFLICT (uid) DO NOTHING
+                """, (uid, FREE_TRIAL_DAYS))
         return {"status": "success", "message": "Profile saved."}
     except Exception as error:
         logger.exception("Could not save user profile.")
