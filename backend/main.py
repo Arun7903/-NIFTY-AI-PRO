@@ -1426,8 +1426,8 @@ def verify_subscription_payment(
         raise HTTPException(status_code=503, detail="Could not verify payment. Please contact support.")
 
 
-@app.get("/subscription/status")
-def subscription_status(authorization: Optional[str] = Header(default=None)):
+@app.post("/subscription/trial/start")
+def start_free_trial(authorization: Optional[str] = Header(default=None)):
     uid = _verified_user(authorization)
     try:
         with get_db_connection() as conn:
@@ -1439,6 +1439,41 @@ def subscription_status(authorization: Optional[str] = Header(default=None)):
                     ON CONFLICT (uid) DO NOTHING
                 """, (uid, FREE_TRIAL_DAYS))
                 cur.execute("""
+                    SELECT trial_started_at, trial_ends_at, paid_until, status
+                    FROM ai_subscriptions WHERE uid=%s
+                """, (uid,))
+                row = cur.fetchone()
+            conn.commit()
+        if not row:
+            raise HTTPException(status_code=503, detail="Could not start free trial.")
+        trial_started, trial_ends, paid_until, stored_status = row
+        now = datetime.now(timezone.utc)
+        if stored_status == "ACTIVE" and paid_until and paid_until > now:
+            return {"status": "success", "entitlement": "ACTIVE", "message": "Paid subscription is active."}
+        if stored_status == "TRIAL" and trial_ends and trial_ends > now:
+            return {
+                "status": "success", "entitlement": "TRIAL",
+                "trial_started_at": trial_started.isoformat(),
+                "trial_ends_at": trial_ends.isoformat()
+            }
+        raise HTTPException(
+            status_code=403,
+            detail="Your free trial has already been used or expired. Please subscribe."
+        )
+    except HTTPException:
+        raise
+    except Exception:
+        logger.exception("Could not start free trial for uid %s.", uid)
+        raise HTTPException(status_code=503, detail="Free trial service unavailable. Please retry.")
+
+
+@app.get("/subscription/status")
+def subscription_status(authorization: Optional[str] = Header(default=None)):
+    uid = _verified_user(authorization)
+    try:
+        with get_db_connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("""
                     SELECT trial_started_at, trial_ends_at, plan_code,
                            paid_until, status
                     FROM ai_subscriptions WHERE uid=%s
@@ -1446,7 +1481,12 @@ def subscription_status(authorization: Optional[str] = Header(default=None)):
                 row = cur.fetchone()
             conn.commit()
         if not row:
-            raise HTTPException(status_code=503, detail="Subscription status unavailable.")
+            return {
+                "status": "success", "entitlement": "NOT_STARTED",
+                "trial_started_at": None, "trial_ends_at": None,
+                "plan_code": None, "paid_until": None,
+                "plans": [{ "code": code, **plan } for code, plan in SUBSCRIPTION_PLANS.items()]
+            }
         trial_started, trial_ends, plan_code, paid_until, stored_status = row
         now = datetime.now(timezone.utc)
         paid_active = bool(paid_until and paid_until > now and stored_status == "ACTIVE")
@@ -2359,14 +2399,6 @@ def save_user_profile(payload: dict, authorization: Optional[str] = Header(defau
                         phone_number=EXCLUDED.phone_number,
                         updated_at=NOW()
                 """, (uid, full_name, phone_number))
-                # Start the one-time trial as part of first profile creation.
-                # ON CONFLICT prevents profile edits from resetting the trial.
-                cur.execute("""
-                    INSERT INTO ai_subscriptions
-                        (uid, trial_started_at, trial_ends_at, status, updated_at)
-                    VALUES (%s, NOW(), NOW() + (%s * INTERVAL '1 day'), 'TRIAL', NOW())
-                    ON CONFLICT (uid) DO NOTHING
-                """, (uid, FREE_TRIAL_DAYS))
         return {"status": "success", "message": "Profile saved."}
     except Exception as error:
         logger.exception("Could not save user profile.")
