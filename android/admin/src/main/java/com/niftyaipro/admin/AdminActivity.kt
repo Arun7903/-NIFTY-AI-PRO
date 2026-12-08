@@ -14,6 +14,10 @@ import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 class AdminActivity : Activity() {
     private val bg = Color.rgb(5, 15, 29)
@@ -38,6 +42,24 @@ class AdminActivity : Activity() {
     private fun safe(u: JSONObject, key: String): String {
         val value = u.opt(key)
         return if (value == null || value == JSONObject.NULL || value.toString() == "null" || value.toString().isBlank()) "—" else value.toString()
+    }
+    private fun isFutureUtc(value: String): Boolean {
+        if (value == "—" || value.length < 19) return false
+        return try {
+            val end = value.substring(0, 19).replace('T', ' ')
+            val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }
+            end > formatter.format(Date())
+        } catch (_: Exception) { false }
+    }
+
+    private fun trialLabel(u: JSONObject): String {
+        if (safe(u, "trial_started_at") == "—") return "NOT STARTED"
+        return if (u.optString("subscription_status") == "TRIAL" && isFutureUtc(safe(u, "trial_ends_at"))) "ACTIVE" else "EXPIRED"
+    }
+
+    private fun subscriptionLabel(u: JSONObject): String {
+        val plan = safe(u, "plan_code").uppercase()
+        return if (u.optString("subscription_status") == "ACTIVE" && isFutureUtc(safe(u, "paid_until"))) (if (plan == "—") "PAID" else plan) + " ACTIVE" else if (plan != "—") plan + " EXPIRED" else "NO PLAN"
     }
     private fun text(value: String, size: Float, color: Int = white, bold: Boolean = false) =
         TextView(this).apply {
@@ -180,6 +202,8 @@ class AdminActivity : Activity() {
             "MOBILE" to 140,
             "EMAIL STATUS" to 130,
             "ACCOUNT" to 110,
+            "FREE TRIAL" to 125,
+            "SUBSCRIPTION" to 150,
             "UID" to 230,
             "DETAILS" to 110,
             "ACTION" to 110
@@ -225,7 +249,7 @@ class AdminActivity : Activity() {
             val account = if (u.optBoolean("disabled")) "DISABLED" else "ACTIVE"
             val searchable = listOf(name, email, mobile, uid).joinToString(" ").lowercase()
             if (!searchable.contains(q)) continue
-            tableRow(listOf(name, email, mobile, verified, account, uid, "VIEW", "DELETE"), false, shown,
+            tableRow(listOf(name, email, mobile, verified, account, trialLabel(u), subscriptionLabel(u), uid, "VIEW", "DELETE"), false, shown,
                 onDelete = { confirmDelete(uid, name, email) },
                 onDetails = { showUserDetails(u) })
             shown++
