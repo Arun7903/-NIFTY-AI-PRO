@@ -1488,8 +1488,11 @@ private fun buildInstrumentButtons() {
                 if (s.isNotBlank()) fromApi.add(s)    
             }    
   
-            if (fromApi.isEmpty()) {    
-                listOf("RELIANCE", "HDFCBANK", "ICICIBANK")    
+            if (fromApi.isEmpty()) {
+                listOf(
+                    "RELIANCE", "HDFCBANK", "ICICIBANK", "BHARTIARTL", "INFY",
+                    "TCS", "ITC", "LT", "SBIN", "AXISBANK"
+                )
             } else fromApi    
         }    
   
@@ -1630,8 +1633,10 @@ private fun fetchJson(path: String): JSONObject {
             connectTimeout = 20000    
             readTimeout = 25000    
             requestMethod = "GET"
-            val token = FirebaseAuth.getInstance().currentUser?.getIdToken(true)?.result?.token
+            val user = FirebaseAuth.getInstance().currentUser
                 ?: throw Exception("Please sign in again.")
+            val token = Tasks.await(user.getIdToken(true)).token
+                ?: throw Exception("Could not get Firebase authentication token.")
             setRequestProperty("Authorization", "Bearer $token")
         }    
   
@@ -1654,50 +1659,62 @@ private fun fetchJson(path: String): JSONObject {
     }    
 }    
   
-private fun fetchSectionLists() {    
-    if (listsLoading) return    
-    listsLoading = true    
-  
-    thread {    
-        var error = ""    
-  
-        try {    
-            val top = fetchJson("/equity/top10")    
-            val gain = fetchJson("/equity/day-gainers")    
-            val comm = fetchJson("/commodity/list")    
-  
-            if (top.optString("status") == "success") {    
-                top10Stocks = top.optJSONArray("stocks") ?: JSONArray()    
-            }    
-  
-            if (gain.optString("status") == "success") {    
-                dayGainers = gain.optJSONArray("gainers") ?: JSONArray()    
-            }    
-  
-            if (comm.optString("status") == "success") {    
-                commodities =    
-                    comm.optJSONArray("commodities") ?: JSONArray()    
-            }    
-        } catch (e: Exception) {    
-            error = e.message ?: "List API error"    
-        }    
-  
-        runOnUiThread {    
-            listsLoading = false    
-            buildInstrumentButtons()    
-            renderInstrumentLists()    
-  
-            sectionStatus.text =    
-                if (error.isEmpty()) "● EQUITY & COMMODITY LISTS LOADED"    
-                else "● LIST WARNING: $error"    
-  
-            sectionStatus.setTextColor(    
-                if (error.isEmpty()) green else yellow    
-            )    
-        }    
-    }    
-}    
-  
+private fun fetchSectionLists() {
+    if (listsLoading) return
+    listsLoading = true
+
+    thread {
+        val errors = mutableListOf<String>()
+
+        try {
+            val top = fetchJson("/equity/top10")
+            if (top.optString("status") == "success") {
+                top10Stocks = top.optJSONArray("stocks") ?: JSONArray()
+            } else {
+                errors.add("Equity list: unsuccessful response")
+            }
+        } catch (e: Exception) {
+            errors.add("Equity list: ${e.message ?: "API error"}")
+        }
+
+        try {
+            val gain = fetchJson("/equity/day-gainers")
+            if (gain.optString("status") == "success") {
+                dayGainers = gain.optJSONArray("gainers") ?: JSONArray()
+            } else {
+                errors.add("Day gainers: unsuccessful response")
+            }
+        } catch (e: Exception) {
+            errors.add("Day gainers: ${e.message ?: "API error"}")
+        }
+
+        try {
+            val comm = fetchJson("/commodity/list")
+            if (comm.optString("status") == "success") {
+                commodities = comm.optJSONArray("commodities") ?: JSONArray()
+            } else {
+                errors.add("Commodity list: unsuccessful response")
+            }
+        } catch (e: Exception) {
+            errors.add("Commodity list: ${e.message ?: "API error"}")
+        }
+
+        runOnUiThread {
+            listsLoading = false
+            buildInstrumentButtons()
+            renderInstrumentLists()
+
+            val error = errors.joinToString(" | ")
+            sectionStatus.text = if (error.isEmpty()) {
+                "● EQUITY & COMMODITY LISTS LOADED"
+            } else {
+                "● LIST WARNING: $error"
+            }
+            sectionStatus.setTextColor(if (error.isEmpty()) green else yellow)
+        }
+    }
+}
+
 private fun addListLine(    
     parent: LinearLayout,    
     title: String,    
@@ -1727,109 +1744,147 @@ private fun addListLine(
     space(parent, 5)    
 }    
   
-private fun renderInstrumentLists() {    
-    if (!::instrumentsCard.isInitialized) return    
-  
-    instrumentsCard.removeAllViews()    
-  
-    if (category == "EQUITY") {    
-        addFullWidth(    
-            instrumentsCard,    
-            makeText("TOP 10 CONFIGURED STOCKS", 12f, green, true)    
-        )    
-  
-        for (i in 0 until top10Stocks.length()) {    
-            val item = top10Stocks.optJSONObject(i) ?: continue    
-            val symbol = item.optString("symbol")    
-            val price = item.optDouble("last_price", 0.0)    
-            val change = item.optDouble("net_change", 0.0)    
-  
-            addListLine(    
-                instrumentsCard,    
-                "$symbol  •  ₹${formatNumber(price)}",    
-                "Change: ${formatNumber(change)}  |  " +    
-                    "${if (item.optBoolean("live_data")) "LIVE" else "DATA"}",    
-                change >= 0    
-            ) {    
-                selectInstrument(symbol)    
-            }    
-        }    
-  
-        space(instrumentsCard, 8)    
-  
-        addFullWidth(    
-            instrumentsCard,    
-            makeText(    
-                "DAY GAINERS • CONFIGURED NIFTY 50 WATCHLIST",    
-                12f, green, true    
-            )    
-        )    
-  
-        for (i in 0 until dayGainers.length()) {    
-            val item = dayGainers.optJSONObject(i) ?: continue    
-            val symbol = item.optString("symbol")    
-            val pct = item.optDouble("change_percent", 0.0)    
-  
-            addListLine(    
-                instrumentsCard,    
-                "$symbol  •  ${String.format(Locale.US, "%.2f", pct)}%",    
-                "Price: ₹${formatNumber(item.optDouble("last_price", 0.0))}  |  " +    
-                    "Volume: ${item.optLong("volume")}",    
-                pct >= 0    
-            ) {    
-                selectInstrument(symbol)    
-            }    
-        }    
-  
-        addFullWidth(    
-            instrumentsCard,    
-            makeText(    
-                "Note: Lists are configured universes, not the full NSE market ranking.",    
-                10f, muted    
-            )    
-        )    
-    } else if (category == "COMMODITY") {    
-        addFullWidth(    
-            instrumentsCard,    
-            makeText(    
-                "MCX FUTURES • NEAREST NON-EXPIRED CONTRACT",    
-                12f, green, true    
-            )    
-        )    
-  
-        for (i in 0 until commodities.length()) {    
-            val item = commodities.optJSONObject(i) ?: continue    
-            val name = item.optString("name")    
-            val symbol = item.optString("symbol")    
-            val price = item.optDouble("last_price", 0.0)    
-            val change = item.optDouble("net_change", 0.0)    
-  
-            addListLine(    
-                instrumentsCard,    
-                "$name  •  ₹${formatNumber(price)}",    
-                "$symbol  |  Change: ${formatNumber(change)}  |  " +    
-                    "${if (item.optBoolean("live_data")) "LIVE" else "DATA"}",    
-                change >= 0    
-            ) {    
-                selectInstrument(name)    
-            }    
-        }    
-    } else {    
-        addFullWidth(    
-            instrumentsCard,    
-            makeText("INDEX MARKET", 12f, green, true)    
-        )    
-  
-        addListLine(instrumentsCard, "NIFTY 50", "NSE Index") {    
-            selectInstrument("NIFTY 50")    
-        }    
-  
-        addListLine(instrumentsCard, "BANK NIFTY", "NSE Bank Index") {    
-            selectInstrument("BANK NIFTY")    
-        }    
-    }    
-}    
-  
+private fun renderInstrumentLists() {
+    if (!::instrumentsCard.isInitialized) return
+
+    instrumentsCard.removeAllViews()
+
+    if (category == "EQUITY") {
+        addFullWidth(
+            instrumentsCard,
+            makeText("TOP 10 CONFIGURED STOCKS", 12f, green, true)
+        )
+
+        if (top10Stocks.length() == 0) {
+            listOf(
+                "RELIANCE", "HDFCBANK", "ICICIBANK", "BHARTIARTL", "INFY",
+                "TCS", "ITC", "LT", "SBIN", "AXISBANK"
+            ).forEach { symbol ->
+                addListLine(
+                    instrumentsCard,
+                    symbol,
+                    "Configured stock • Quote currently unavailable",
+                    null
+                ) {
+                    selectInstrument(symbol)
+                }
+            }
+        } else {
+            for (i in 0 until top10Stocks.length()) {
+                val item = top10Stocks.optJSONObject(i) ?: continue
+                val symbol = item.optString("symbol")
+                val price = item.optDouble("last_price", 0.0)
+                val change = item.optDouble("net_change", 0.0)
+
+                addListLine(
+                    instrumentsCard,
+                    if (price > 0) "$symbol  •  ₹${formatNumber(price)}" else symbol,
+                    if (price > 0) {
+                        "Change: ${formatNumber(change)}  |  ${if (item.optBoolean("live_data")) "LIVE" else "DATA"}"
+                    } else {
+                        "Configured stock • Quote currently unavailable"
+                    },
+                    if (price > 0) change >= 0 else null
+                ) {
+                    selectInstrument(symbol)
+                }
+            }
+        }
+
+        space(instrumentsCard, 8)
+        addFullWidth(
+            instrumentsCard,
+            makeText(
+                "DAY GAINERS • CONFIGURED NIFTY 50 WATCHLIST",
+                12f, green, true
+            )
+        )
+
+        if (dayGainers.length() == 0) {
+            addFullWidth(
+                instrumentsCard,
+                makeText("Day-gainer quotes are currently unavailable.", 10f, muted)
+            )
+        } else {
+            for (i in 0 until dayGainers.length()) {
+                val item = dayGainers.optJSONObject(i) ?: continue
+                val symbol = item.optString("symbol")
+                val pct = item.optDouble("change_percent", 0.0)
+
+                addListLine(
+                    instrumentsCard,
+                    "$symbol  •  ${String.format(Locale.US, "%.2f", pct)}%",
+                    "Price: ₹${formatNumber(item.optDouble("last_price", 0.0))}  |  Volume: ${item.optLong("volume")}",
+                    pct >= 0
+                ) {
+                    selectInstrument(symbol)
+                }
+            }
+        }
+
+        addFullWidth(
+            instrumentsCard,
+            makeText(
+                "Note: Lists are configured universes, not the full NSE market ranking.",
+                10f, muted
+            )
+        )
+    } else if (category == "COMMODITY") {
+        addFullWidth(
+            instrumentsCard,
+            makeText(
+                "MCX FUTURES • NEAREST NON-EXPIRED CONTRACT",
+                12f, green, true
+            )
+        )
+
+        if (commodities.length() == 0) {
+            listOf("GOLD", "SILVER", "CRUDE OIL", "NATURAL GAS").forEach { name ->
+                addListLine(
+                    instrumentsCard,
+                    name,
+                    "Configured MCX commodity • Quote currently unavailable",
+                    null
+                ) {
+                    selectInstrument(name)
+                }
+            }
+        } else {
+            for (i in 0 until commodities.length()) {
+                val item = commodities.optJSONObject(i) ?: continue
+                val name = item.optString("name")
+                val symbol = item.optString("symbol")
+                val price = item.optDouble("last_price", 0.0)
+                val change = item.optDouble("net_change", 0.0)
+
+                addListLine(
+                    instrumentsCard,
+                    if (price > 0) "$name  •  ₹${formatNumber(price)}" else name,
+                    if (price > 0) {
+                        "$symbol  |  Change: ${formatNumber(change)}  |  ${if (item.optBoolean("live_data")) "LIVE" else "DATA"}"
+                    } else {
+                        "$symbol • Quote currently unavailable"
+                    },
+                    if (price > 0) change >= 0 else null
+                ) {
+                    selectInstrument(name)
+                }
+            }
+        }
+    } else {
+        addFullWidth(
+            instrumentsCard,
+            makeText("INDEX MARKET", 12f, green, true)
+        )
+        addListLine(instrumentsCard, "NIFTY 50", "NSE Index") {
+            selectInstrument("NIFTY 50")
+        }
+        addListLine(instrumentsCard, "BANK NIFTY", "NSE Bank Index") {
+            selectInstrument("BANK NIFTY")
+        }
+    }
+}
+
 private fun selectInstrument(name: String) {    
     market = name    
     selectedMarketText.text = "SELECTED: $market"    
