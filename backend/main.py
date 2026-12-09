@@ -316,10 +316,14 @@ def http_get_bytes(url, headers=None, timeout=35):
             return response.read()
     except HTTPError as error:
         body = error.read().decode("utf-8", errors="replace")
-        logger.error("HTTP %s from upstream: %s", error.code, body[:500])
+        logger.error("HTTP %s from upstream: %s", error.code, body[:1000])
         raise HTTPException(
             status_code=502,
-            detail={"message": "Upstream request failed.", "upstream_status": error.code}
+            detail={
+                "message": "Upstream request failed.",
+                "upstream_status": error.code,
+                "upstream_error": body[:1000]
+            }
         )
     except (URLError, TimeoutError, OSError) as error:
         raise HTTPException(
@@ -523,8 +527,9 @@ def fetch_candles(instrument, timeframe):
     interval = TIMEFRAMES[tf]
     today = datetime.now(IST).date()
 
-    # SMA 200 on 1-hour candles needs a wider history window.
-    lookback_days = 120 if interval == "60" else 28
+    # Upstox V3 allows one month for minute intervals <= 15 and one
+    # quarter for intervals above 15. Keep the request inside those limits.
+    lookback_days = 28 if int(interval) <= 15 else 89
     from_date = today - timedelta(days=lookback_days)
 
     key = quote(instrument["instrument_key"], safe="")
@@ -539,33 +544,61 @@ def fetch_candles(instrument, timeframe):
     )
 
     merged = {}
-    for url in (historical_url, intraday_url):
-        result = upstox_get(url)
-        rows = (result.get("data") or {}).get("candles") or []
-        for row in rows:
-            if not isinstance(row, list) or len(row) < 6:
-                continue
-            try:
-                values = [float(row[i]) for i in range(1, 6)]
-                op, high, low, close_price, volume = values
-                if (not all(math.isfinite(v) for v in values)
-                        or high < low or high < max(op, close_price)
-                        or low > min(op, close_price) or volume < 0):
-                    continue
-                timestamp = str(row[0])
-                if _candle_dt(timestamp) is None:
-                    continue
-                merged[timestamp] = {
-                    "timestamp": timestamp, "open": op, "high": high,
-                    "low": low, "close": close_price, "volume": volume
-                }
-            except (ValueError, TypeError, IndexError):
-                continue
+    request_errors = []
 
-    return sorted(
+    # If one Upstox endpoint fails, retain any candles returned by the other.
+    for source_name, url in (
+        ("historical", historical_url),
+        ("intraday", intraday_url)
+    ):
+        try:
+            result = upstox_get(url)
+            rows = (result.get("data") or {}).get("candles") or []
+            for row in rows:
+                if not isinstance(row, list) or len(row) < 6:
+                    continue
+                try:
+                    values = [float(row[i]) for i in range(1, 6)]
+                    op, high, low, close_price, volume = values
+                    if (not all(math.isfinite(v) for v in values)
+                            or high < low or high < max(op, close_price)
+                            or low > min(op, close_price) or volume < 0):
+                        continue
+                    timestamp = str(row[0])
+                    if _candle_dt(timestamp) is None:
+                        continue
+                    merged[timestamp] = {
+                        "timestamp": timestamp, "open": op, "high": high,
+                        "low": low, "close": close_price, "volume": volume
+                    }
+                except (ValueError, TypeError, IndexError):
+                    continue
+        except HTTPException as error:
+            request_errors.append({
+                "source": source_name,
+                "status": error.status_code,
+                "detail": error.detail
+            })
+            logger.warning(
+                "Upstox %s candle request failed for %s %s: %s",
+                source_name, instrument.get("name"), tf, error.detail
+            )
+
+    candles = sorted(
         merged.values(),
         key=lambda candle: _candle_dt(candle["timestamp"])
     )
+    if not candles and request_errors:
+        raise HTTPException(
+            status_code=502,
+            detail={
+                "message": "Upstox did not return candles from either endpoint.",
+                "instrument": instrument.get("name"),
+                "timeframe": tf,
+                "request_errors": request_errors
+            }
+        )
+    return candles
 
 
 # ---------------- INDICATORS: NINE GROUPS, NO VWAP ----------------
