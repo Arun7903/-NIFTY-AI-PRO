@@ -1478,24 +1478,19 @@ private fun buildInstrumentButtons() {
     val names = when (category) {    
         "INDEX" -> listOf("NIFTY 50", "BANK NIFTY")    
   
-        "EQUITY" -> {    
-            val fromApi = mutableListOf<String>()    
-  
-            for (i in 0 until top10Stocks.length()) {    
-                val s = top10Stocks.optJSONObject(i)    
-                    ?.optString("symbol").orEmpty()    
-  
-                if (s.isNotBlank()) fromApi.add(s)    
-            }    
-  
-            if (fromApi.isEmpty()) {
-                listOf(
-                    "RELIANCE", "HDFCBANK", "ICICIBANK", "BHARTIARTL", "INFY",
-                    "TCS", "ITC", "LT", "SBIN", "AXISBANK"
-                )
-            } else fromApi    
-        }    
-  
+        "EQUITY" -> {
+            val configured = listOf(
+                "RELIANCE", "HDFCBANK", "ICICIBANK", "BHARTIARTL", "INFY",
+                "TCS", "ITC", "LT", "SBIN", "AXISBANK"
+            )
+            val fromApi = mutableListOf<String>()
+            for (i in 0 until top10Stocks.length()) {
+                val symbol = top10Stocks.optJSONObject(i)?.optString("symbol").orEmpty()
+                if (symbol.isNotBlank() && symbol !in fromApi) fromApi.add(symbol)
+            }
+            (configured + fromApi).distinct()
+        }
+
         else -> listOf("GOLD", "SILVER", "CRUDE OIL", "NATURAL GAS")    
     }    
   
@@ -1755,39 +1750,32 @@ private fun renderInstrumentLists() {
             makeText("TOP 10 CONFIGURED STOCKS", 12f, green, true)
         )
 
-        if (top10Stocks.length() == 0) {
-            listOf(
-                "RELIANCE", "HDFCBANK", "ICICIBANK", "BHARTIARTL", "INFY",
-                "TCS", "ITC", "LT", "SBIN", "AXISBANK"
-            ).forEach { symbol ->
-                addListLine(
-                    instrumentsCard,
-                    symbol,
-                    "Configured stock • Quote currently unavailable",
-                    null
-                ) {
-                    selectInstrument(symbol)
-                }
-            }
-        } else {
-            for (i in 0 until top10Stocks.length()) {
-                val item = top10Stocks.optJSONObject(i) ?: continue
-                val symbol = item.optString("symbol")
-                val price = item.optDouble("last_price", 0.0)
-                val change = item.optDouble("net_change", 0.0)
+        val configuredStocks = listOf(
+            "RELIANCE", "HDFCBANK", "ICICIBANK", "BHARTIARTL", "INFY",
+            "TCS", "ITC", "LT", "SBIN", "AXISBANK"
+        )
+        val stockData = mutableMapOf<String, JSONObject>()
+        for (i in 0 until top10Stocks.length()) {
+            val item = top10Stocks.optJSONObject(i) ?: continue
+            val symbol = item.optString("symbol")
+            if (symbol.isNotBlank()) stockData[symbol] = item
+        }
 
-                addListLine(
-                    instrumentsCard,
-                    if (price > 0) "$symbol  •  ₹${formatNumber(price)}" else symbol,
-                    if (price > 0) {
-                        "Change: ${formatNumber(change)}  |  ${if (item.optBoolean("live_data")) "LIVE" else "DATA"}"
-                    } else {
-                        "Configured stock • Quote currently unavailable"
-                    },
-                    if (price > 0) change >= 0 else null
-                ) {
-                    selectInstrument(symbol)
-                }
+        (configuredStocks + stockData.keys).distinct().forEach { symbol ->
+            val item = stockData[symbol]
+            val price = item?.optDouble("last_price", 0.0) ?: 0.0
+            val change = item?.optDouble("net_change", 0.0) ?: 0.0
+            addListLine(
+                instrumentsCard,
+                if (price > 0) "$symbol  •  ₹${formatNumber(price)}" else symbol,
+                if (price > 0) {
+                    "Change: ${formatNumber(change)}  |  ${if (item?.optBoolean("live_data") == true) "LIVE" else "DATA"}"
+                } else {
+                    "Configured stock • Quote currently unavailable"
+                },
+                if (price > 0) change >= 0 else null
+            ) {
+                selectInstrument(symbol)
             }
         }
 
